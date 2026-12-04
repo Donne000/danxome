@@ -41,6 +41,30 @@ class Store {
     final sp = await SharedPreferences.getInstance();
     await sp.setInt('cauris', (sp.getInt('cauris') ?? 500) + n);
   }
+  static Future<String> name() async => (await SharedPreferences.getInstance()).getString('name') ?? 'Joueur';
+  static Future<void> setName(String n) async => (await SharedPreferences.getInstance()).setString('name', n);
+  static String back = 'assets/cards/dos.webp';
+  static Future<void> loadBack() async => back = (await SharedPreferences.getInstance()).getString('back') ?? 'assets/cards/dos.webp';
+  static Future<void> setBack(String a) async {
+    back = a;
+    await (await SharedPreferences.getInstance()).setString('back', a);
+  }
+  static Future<List<String>> owned() async => (await SharedPreferences.getInstance()).getStringList('owned') ?? ['assets/cards/dos.webp'];
+  static Future<bool> buy(String asset, int price) async {
+    final sp = await SharedPreferences.getInstance();
+    final c = sp.getInt('cauris') ?? 500;
+    if (c < price) return false;
+    await sp.setInt('cauris', c - price);
+    final o = sp.getStringList('owned') ?? ['assets/cards/dos.webp'];
+    if (!o.contains(asset)) o.add(asset);
+    await sp.setStringList('owned', o);
+    return true;
+  }
+  static Future<int> games() async => (await SharedPreferences.getInstance()).getInt('games') ?? 0;
+  static Future<void> addGame() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setInt('games', (sp.getInt('games') ?? 0) + 1);
+  }
   static Future<int> wins() async => (await SharedPreferences.getInstance()).getInt('wins') ?? 0;
   static Future<void> addWin() async {
     final sp = await SharedPreferences.getInstance();

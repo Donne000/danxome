@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../game/model.dart';
+import '../game/online.dart';
 import 'common.dart';
 
 class TableScreen extends StatefulWidget {
   final int opponents;
   final int level;
-  const TableScreen({super.key, required this.opponents, required this.level});
+  final OnlineGame? online;
+  const TableScreen({super.key, required this.opponents, required this.level, this.online});
   @override
   State<TableScreen> createState() => _TableScreenState();
 }
@@ -31,6 +33,12 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   @override
   void initState() {
     super.initState();
+    if (widget.online != null) {
+      game = widget.online!;
+      _lastTick = game.evTick;
+      game.addListener(_onGame);
+      return;
+    }
     final players = <Player>[Player('Toi', human: true, color: const Color(0xFF7A2E1D))];
     for (int i = 0; i < widget.opponents; i++) {
       players.add(Player(_names[i], level: widget.level, color: _colors[i]));
@@ -44,6 +52,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   void dispose() {
     _punish?.cancel();
     game.removeListener(_onGame);
+    widget.online?.leave();
     _bigAnim.dispose();
     super.dispose();
   }
@@ -115,6 +124,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
 
   Future<void> _award() async {
     if (game.roundWinner == null) return;
+    await Store.addGame();
     if (game.players[game.roundWinner!].human) {
       await Store.addCauris(max(10, game.lastRoundGain));
       if (game.gameOver) await Store.addWin();
@@ -123,6 +133,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   }
 
   void _scheduleAi() {
+    if (widget.online != null) return;
     if (_aiBusy || game.roundOver || game.cur.human) return;
     _aiBusy = true;
     final d = 750 + Random().nextInt(650) + (game.replay ? 250 : 0);
@@ -147,7 +158,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     }
     game.play(c, chosen: chosen);
     final h = game.human;
-    if (!game.roundOver && h.hand.length == 1 && !h.called) {
+    if (widget.online == null && !game.roundOver && h.hand.length == 1 && !h.called) {
       _punish?.cancel();
       _punish = Timer(const Duration(milliseconds: 2600), () {
         if (mounted && !game.roundOver) game.punishHuman();
@@ -322,7 +333,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
               height: w * 1.4 + 8,
               child: Stack(children: [
                 for (int k = 0; k < 3; k++)
-                  Positioned(left: k * 2.5, top: k * 2.5, child: CardImage('assets/cards/dos.webp', width: w, glow: k == 2 && mustDraw)),
+                  Positioned(left: k * 2.5, top: k * 2.5, child: CardImage(Store.back, width: w, glow: k == 2 && mustDraw)),
               ]),
             ),
             const SizedBox(height: 6),
@@ -552,7 +563,18 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
               ]),
             ),
           const SizedBox(height: 10),
-          if (!game.gameOver)
+          if (widget.online != null && !game.gameOver)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: kGold)),
+                const SizedBox(width: 10),
+                Text('Prochaine manche dans quelques secondes…', style: inter(13, color: kMuted)),
+              ]),
+            )
+          else if (widget.online != null)
+            GoldButton('RETOUR AU MENU', height: 54, fontSize: 16, onTap: () => Navigator.pop(context))
+          else if (!game.gameOver)
             GoldButton('MANCHE SUIVANTE', height: 54, fontSize: 16, onTap: () {
               _awarded = false;
               game.newRound();

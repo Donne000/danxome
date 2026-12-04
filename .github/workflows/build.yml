@@ -26,6 +26,8 @@ jobs:
           rm -rf lib && mv lib_keep lib && mv pubspec_keep.yaml pubspec.yaml
           rm -rf test
           sed -i 's/android:label="danxome"/android:label="Danxomè"/' android/app/src/main/AndroidManifest.xml
+          sed -i '/<application/i \    <uses-permission android:name="android.permission.INTERNET"/>' android/app/src/main/AndroidManifest.xml
+          grep -n "INTERNET\|label" android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
       - name: Analyze

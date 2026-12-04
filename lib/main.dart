@@ -4,9 +4,12 @@ import 'package:video_player/video_player.dart';
 import 'ui/common.dart';
 import 'ui/table.dart';
 import 'ui/kings.dart';
+import 'ui/online_ui.dart';
+import 'ui/shop.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  Store.loadBack();
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent, statusBarIconBrightness: Brightness.light));
   runApp(const DanxomeApp());
@@ -99,6 +102,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   int cauris = 0;
+  String name = 'Joueur';
   late final AnimationController _float = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat(reverse: true);
 
   @override
@@ -109,7 +113,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   Future<void> _load() async {
     final c = await Store.cauris();
-    if (mounted) setState(() => cauris = c);
+    final n = await Store.name();
+    if (mounted) {
+      setState(() {
+        cauris = c;
+        name = n;
+      });
+    }
   }
 
   @override
@@ -118,8 +128,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     super.dispose();
   }
 
-  void _soon() => ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(backgroundColor: const Color(0xFF2B1B10), content: Text('Le jeu en ligne et les salons arrivent dans la prochaine version !', style: inter(14))));
 
   @override
   Widget build(BuildContext context) {
@@ -135,12 +143,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             child: Column(children: [
               const SizedBox(height: 10),
               Row(children: [
-                const Avatar('J', Color(0xFF7A2E1D), size: 44),
-                const SizedBox(width: 10),
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Joueur', style: inter(16, bold: true)),
-                  Text('Apprenti du royaume', style: inter(12, color: kGold)),
-                ]),
+                GestureDetector(
+                  onTap: () => Navigator.of(context).push(fadeRoute(const ShopScreen())).then((_) => _load()),
+                  child: Row(children: [
+                    Avatar(name.isEmpty ? 'J' : name[0].toUpperCase(), const Color(0xFF7A2E1D), size: 44),
+                    const SizedBox(width: 10),
+                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(name, style: inter(16, bold: true)),
+                      Text('Profil & boutique', style: inter(12, color: kGold)),
+                    ]),
+                  ]),
+                ),
                 const Spacer(),
                 GlassBox(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -177,9 +190,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               Row(children: [
                 Expanded(child: _tile(Icons.smart_toy_outlined, 'Solo · IA', () => Navigator.of(context).push(fadeRoute(const ModeScreen())).then((_) => _load()))),
                 const SizedBox(width: 10),
-                Expanded(child: _tile(Icons.public, 'En ligne', _soon)),
+                Expanded(child: _tile(Icons.public, 'En ligne', () => Navigator.of(context).push(fadeRoute(const OnlineLobby(mode: 'quick'))).then((_) => _load()))),
                 const SizedBox(width: 10),
-                Expanded(child: _tile(Icons.groups_outlined, 'Amis', _soon)),
+                Expanded(child: _tile(Icons.groups_outlined, 'Amis', () => Navigator.of(context).push(fadeRoute(const FriendsScreen())).then((_) => _load()))),
               ]),
               const SizedBox(height: 12),
               GestureDetector(

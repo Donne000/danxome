@@ -1,0 +1,189 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+import 'model.dart';
+
+const kServer = 'wss://danxome.onrender.com';
+const kShareBase = 'https://danxome.onrender.com/j/';
+
+class Net {
+  WebSocketChannel? _ch;
+  final _ctrl = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get stream => _ctrl.stream;
+  bool connected = false;
+  String name = 'Joueur';
+  Timer? _ping;
+
+  Future<bool> connect() async {
+    try {
+      final ch = WebSocketChannel.connect(Uri.parse(kServer));
+      await ch.ready.timeout(const Duration(seconds: 70));
+      _ch = ch;
+      connected = true;
+      ch.stream.listen((raw) {
+        try {
+          final m = jsonDecode(raw as String) as Map<String, dynamic>;
+          _ctrl.add(m);
+        } catch (_) {}
+      }, onDone: () {
+        connected = false;
+        _ctrl.add({'t': 'closed'});
+      }, onError: (_) {
+        connected = false;
+        _ctrl.add({'t': 'closed'});
+      });
+      _ping = Timer.periodic(const Duration(seconds: 25), (_) => send({'t': 'ping'}));
+      return true;
+    } catch (_) {
+      connected = false;
+      return false;
+    }
+  }
+
+  void send(Map<String, dynamic> m) {
+    if (_ch == null) return;
+    m['name'] = name;
+    try {
+      _ch!.sink.add(jsonEncode(m));
+    } catch (_) {}
+  }
+
+  void close() {
+    _ping?.cancel();
+    try {
+      send({'t': 'leave'});
+      _ch?.sink.close();
+    } catch (_) {}
+    _ch = null;
+    connected = false;
+  }
+}
+
+const _suitFrom = {'cau': Suit.cauris, 'rec': Suit.recade, 'tam': Suit.tambour, 'cal': Suit.calebasse};
+const _evFrom = {
+  'none': Ev.none, 'play': Ev.play, 'draw': Ev.draw, 'attack': Ev.attack, 'reverse': Ev.reverse, 'skip': Ev.skip,
+  'replay': Ev.replay, 'queen': Ev.queen, 'zangbeto': Ev.zangbeto, 'danxome': Ev.danxome, 'penalty': Ev.penalty, 'win': Ev.win,
+};
+const _palette = [Color(0xFF7A2E1D), Color(0xFF1F5C45), Color(0xFF2F4E86), Color(0xFF8A5A1C), Color(0xFF5B2A6E), Color(0xFF2E6B6B)];
+
+PCard cardFrom(Map<String, dynamic> j) {
+  final v = j['v'] as int;
+  if (v == 0) return PCard(j['id'] as int, Suit.none, 0, (j['z'] ?? 1) as int);
+  return PCard(j['id'] as int, _suitFrom[j['s']] ?? Suit.none, v);
+}
+
+class OnlineGame extends Game {
+  final Net net;
+  final int you;
+  final String code;
+  Set<int> playableIds = {};
+  StreamSubscription? _sub;
+  bool disconnected = false;
+
+  OnlineGame._(List<Player> ps, this.net, this.you, this.code) : super(ps);
+
+  factory OnlineGame.fromState(Net net, Map<String, dynamic> m) {
+    final you = m['you'] as int;
+    final ps = <Player>[];
+    final list = (m['players'] as List).cast<Map<String, dynamic>>();
+    for (int i = 0; i < list.length; i++) {
+      ps.add(Player(i == you ? 'Toi' : list[i]['name'] as String, human: i == you, color: _palette[i % _palette.length]));
+    }
+    final g = OnlineGame._(ps, net, you, (m['code'] ?? '') as String);
+    g.apply(m);
+    g._sub = net.stream.listen((msg) {
+      if (msg['t'] == 'state') g.apply(msg);
+      if (msg['t'] == 'closed') {
+        g.disconnected = true;
+        g.message = 'Connexion perdue avec le serveur.';
+        g.notifyListeners();
+      }
+    });
+    return g;
+  }
+
+  void apply(Map<String, dynamic> m) {
+    final list = (m['players'] as List).cast<Map<String, dynamic>>();
+    for (int i = 0; i < list.length && i < players.length; i++) {
+      final p = players[i];
+      final j = list[i];
+      if (i != you) p.name = j['name'] as String;
+      p.score = j['score'] as int;
+      p.out = j['out'] as bool;
+      p.called = j['called'] as bool;
+      p.hand.clear();
+      if (i == you) {
+        p.hand.addAll((m['hand'] as List).map((e) => cardFrom(e as Map<String, dynamic>)));
+      } else {
+        final n = j['n'] as int;
+        for (int k = 0; k < n; k++) {
+          p.hand.add(PCard(-1000 - k, Suit.none, 0));
+        }
+      }
+    }
+    pile.clear();
+    if (m['under'] != null) pile.add(cardFrom(m['under'] as Map<String, dynamic>));
+    pile.add(cardFrom(m['top'] as Map<String, dynamic>));
+    drawPile.clear();
+    final dn = m['drawN'] as int;
+    for (int k = 0; k < dn; k++) {
+      drawPile.add(const PCard(-1, Suit.none, 0));
+    }
+    current = m['cur'] as int;
+    dir = m['dir'] as int;
+    round = m['round'] as int;
+    forcedSuit = m['forced'] == null ? null : _suitFrom[m['forced']];
+    free = m['free'] as bool;
+    pendingDraw = m['pending'] as int;
+    replay = m['replay'] as bool;
+    hasDrawn = m['hasDrawn'] as bool;
+    roundOver = m['over'] as bool;
+    gameOver = m['gameOver'] as bool;
+    roundWinner = m['winner'] as int?;
+    message = (m['msg'] ?? '') as String;
+    lastEv = _evFrom[m['ev']] ?? Ev.none;
+    evTick = m['tick'] as int;
+    lastRoundGain = (m['gain'] ?? 0) as int;
+    lastRoundPoints.clear();
+    final rp = (m['roundPts'] ?? {}) as Map<String, dynamic>;
+    rp.forEach((k, v) => lastRoundPoints[int.parse(k)] = v as int);
+    playableIds = ((m['playable'] ?? []) as List).map((e) => e as int).toSet();
+    notifyListeners();
+  }
+
+  @override
+  bool canPlay(PCard c) => playableIds.contains(c.id);
+
+  @override
+  void play(PCard c, {Suit? chosen}) {
+    if (!canPlay(c)) return;
+    net.send({'t': 'play', 'id': c.id, 'suit': chosen == null ? null : suitCode[chosen]});
+  }
+
+  @override
+  void draw() => net.send({'t': 'draw'});
+
+  @override
+  void pass() => net.send({'t': 'pass'});
+
+  @override
+  bool callDanxome(Player p) {
+    net.send({'t': 'call'});
+    return true;
+  }
+
+  @override
+  void newRound() {}
+
+  @override
+  void punishHuman() {}
+
+  @override
+  void aiMove() {}
+
+  void leave() {
+    _sub?.cancel();
+    net.close();
+  }
+}

@@ -53,7 +53,7 @@ class PCard {
 }
 
 class Player {
-  final String name;
+  String name;
   final bool human;
   final int level; // 0 apprenti, 1 guerrier, 2 roi
   final Color color;
