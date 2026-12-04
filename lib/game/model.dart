@@ -87,6 +87,8 @@ class Game extends ChangeNotifier {
   int evTick = 0;
   int lastRoundGain = 0;
   final Map<int, int> lastRoundPoints = {};
+  /// Cartes infligées par une Agojie (3 par défaut, 4 en mode Buffle).
+  int agojieDraw = 3;
 
   Game(this.players);
 
@@ -232,7 +234,7 @@ class Game extends ChangeNotifier {
       _emit(Ev.attack, 'La Récolte ! Pioche +$pendingDraw');
       _advance();
     } else if (c.value == 11) {
-      pendingDraw += 3;
+      pendingDraw += agojieDraw;
       _emit(Ev.attack, 'Attaque de l\'Agojie ! +$pendingDraw');
       _advance();
     } else if (c.value == 7) {

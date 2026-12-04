@@ -13,3 +13,8 @@ Design : Johmion Zannou.
 - Table en perspective 3D, cartes qui volent et se retournent, distribution animée
 - Effets : étincelles (attaques), fumée (Zangbéto), halo doré (Roi), confettis (victoire), tremblement d'écran
 - « Comment jouer » : 6 pages illustrées + tutoriel guidé avec conseils
+
+## v1.3
+- Inscription rapide (pseudo, avatar, WhatsApp facultatif) + 100 cauris offerts
+- Parcours « Les 12 règnes » : niveaux à débloquer, étoiles, vies, coffre du jour, chrono, cartes cachées, mode Buffle
+- Lien d'invitation : page Danxomè avec « Rejoindre la partie » (ouvre l'app) et téléchargement direct

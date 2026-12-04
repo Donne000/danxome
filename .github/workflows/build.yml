@@ -27,7 +27,19 @@ jobs:
           rm -rf test
           sed -i 's/android:label="danxome"/android:label="Danxomè"/' android/app/src/main/AndroidManifest.xml
           sed -i '/<application/i \    <uses-permission android:name="android.permission.INTERNET"/>' android/app/src/main/AndroidManifest.xml
-          grep -n "INTERNET\|label" android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          p='android/app/src/main/AndroidManifest.xml'; s=open(p).read()
+          f='''        <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="danxome"/>
+            </intent-filter>
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
+        </activity>'''
+          s=s.replace('</activity>', f, 1); open(p,'w').write(s)
+          PY
+          cat android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
       - name: Analyze
@@ -50,6 +62,6 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: Danxomè v1.0.${{ github.run_number }}
           body: |
-            Version jouable de Danxomè (solo contre l'IA).
+            Danxomè : les 12 règnes, en ligne, entre amis.
             📱 Sur ton téléphone : télécharge **Danxome-arm64.apk** (la plupart des téléphones récents) ou **Danxome.apk** (marche partout).
           files: out/*.apk

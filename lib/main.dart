@@ -7,6 +7,10 @@ import 'ui/kings.dart';
 import 'ui/online_ui.dart';
 import 'ui/shop.dart';
 import 'ui/rules.dart';
+import 'ui/signup.dart';
+import 'ui/campaign.dart';
+import 'dart:async';
+import 'package:app_links/app_links.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -69,7 +73,10 @@ class _SplashScreenState extends State<SplashScreen> {
   void _go() {
     if (_done || !mounted) return;
     _done = true;
-    Navigator.of(context).pushReplacement(fadeRoute(const HomeScreen()));
+    Store.registered().then((ok) {
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(fadeRoute(ok ? const HomeScreen() : const SignupScreen(next: HomeScreen())));
+    });
   }
 
   @override
@@ -105,6 +112,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   int cauris = 0;
   String name = 'Joueur';
+  int avatar = 0xFF7A2E1D;
+  StreamSubscription<Uri>? _links;
   late final AnimationController _float = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat(reverse: true);
 
   @override
@@ -112,6 +121,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     super.initState();
     _load();
     _firstLaunch();
+    _links = AppLinks().uriLinkStream.listen((uri) {
+      // danxome://j/CODE  → rejoindre le salon
+      final seg = [uri.host, ...uri.pathSegments].where((e) => e.isNotEmpty).toList();
+      final i = seg.indexOf('j');
+      if (i >= 0 && i + 1 < seg.length && mounted) {
+        Navigator.of(context).push(fadeRoute(OnlineLobby(mode: 'join', code: seg[i + 1].toUpperCase()))).then((_) => _load());
+      }
+    }, onError: (_) {});
   }
 
   Future<void> _firstLaunch() async {
@@ -139,9 +156,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Future<void> _load() async {
     final c = await Store.cauris();
     final n = await Store.name();
+    final a = await Store.avatarColor();
     if (mounted) {
       setState(() {
         cauris = c;
+        avatar = a;
         name = n;
       });
     }
@@ -149,6 +168,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   @override
   void dispose() {
+    _links?.cancel();
     _float.dispose();
     super.dispose();
   }
@@ -171,7 +191,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 GestureDetector(
                   onTap: () => Navigator.of(context).push(fadeRoute(const ShopScreen())).then((_) => _load()),
                   child: Row(children: [
-                    Avatar(name.isEmpty ? 'J' : name[0].toUpperCase(), const Color(0xFF7A2E1D), size: 44),
+                    Avatar(name.isEmpty ? 'J' : name[0].toUpperCase(), Color(avatar), size: 44),
                     const SizedBox(width: 10),
                     Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(name, style: inter(16, bold: true)),
@@ -210,7 +230,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               const SizedBox(height: 6),
               Text('LE JEU DE CARTES DU BÉNIN', style: inter(12, color: kGold, bold: true, ls: 4)),
               const Spacer(),
-              GoldButton('JOUER', onTap: () => Navigator.of(context).push(fadeRoute(const ModeScreen())).then((_) => _load())),
+              GoldButton('JOUER', icon: Icons.castle_outlined, onTap: () => Navigator.of(context).push(fadeRoute(const CampaignScreen())).then((_) => _load())),
               const SizedBox(height: 16),
               Row(children: [
                 Expanded(child: _tile(Icons.smart_toy_outlined, 'Solo · IA', () => Navigator.of(context).push(fadeRoute(const ModeScreen())).then((_) => _load()))),

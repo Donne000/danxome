@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../game/model.dart';
 import '../game/online.dart';
+import '../game/levels.dart';
 import 'common.dart';
 import 'fx.dart';
 
@@ -12,7 +13,8 @@ class TableScreen extends StatefulWidget {
   final int level;
   final OnlineGame? online;
   final bool tutorial;
-  const TableScreen({super.key, required this.opponents, required this.level, this.online, this.tutorial = false});
+  final LevelDef? campaign;
+  const TableScreen({super.key, required this.opponents, required this.level, this.online, this.tutorial = false, this.campaign});
   @override
   State<TableScreen> createState() => _TableScreenState();
 }
@@ -51,6 +53,14 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   String? _coach;
   final Set<String> _coachSeen = {};
 
+  // mode campagne
+  LevelDef? get _lv => widget.campaign;
+  int _myTurns = 0, _penalties = 0, _roundsWon = 0, _oppWins = 0;
+  Timer? _turnTimer;
+  int _timeLeft = 0;
+  bool _levelDone = false, _levelWon = false, _firstWin = false;
+  int _levelStars = 0;
+
   static const _names = ['Afi', 'Codjo', 'Sènami'];
   static const _colors = [Color(0xFF1F5C45), Color(0xFF2F4E86), Color(0xFF8A5A1C)];
 
@@ -65,11 +75,13 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
       return;
     }
     final players = <Player>[Player('Toi', human: true, color: const Color(0xFF7A2E1D))];
-    final n = widget.tutorial ? 1 : widget.opponents;
+    final n = widget.tutorial ? 1 : (_lv?.opponents ?? widget.opponents);
+    final lvl = widget.tutorial ? 0 : (_lv?.ai ?? widget.level);
     for (int i = 0; i < n; i++) {
-      players.add(Player(_names[i], level: widget.tutorial ? 0 : widget.level, color: _colors[i]));
+      players.add(Player(_names[i], level: lvl, color: _colors[i]));
     }
     game = Game(players);
+    game.agojieDraw = _lv?.agojieDraw ?? 3;
     game.addListener(_onGame);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       game.newRound();
@@ -145,8 +157,63 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     }
   }
 
+  // ---------- chrono (campagne) ----------
+  void _syncTimer() {
+    final secs = _lv?.turnSeconds ?? 0;
+    final active = secs > 0 && _myTurn && _coach == null;
+    if (!active) {
+      _turnTimer?.cancel();
+      _turnTimer = null;
+      return;
+    }
+    if (_turnTimer != null) return;
+    _timeLeft = secs;
+    _turnTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || !_myTurn) {
+        t.cancel();
+        _turnTimer = null;
+        return;
+      }
+      setState(() => _timeLeft--);
+      if (_timeLeft <= 3 && _timeLeft > 0) Sfx.play('turn', volume: 0.35);
+      if (_timeLeft <= 0) {
+        t.cancel();
+        _turnTimer = null;
+        if (game.hasDrawn && game.pendingDraw == 0) {
+          game.pass();
+        } else {
+          game.draw();
+          if (game.cur.human && game.hasDrawn && game.pendingDraw == 0) game.pass();
+        }
+      }
+    });
+  }
+
+  void _onRoundEnd() {
+    final lv = _lv;
+    if (lv == null || game.roundWinner == null) return;
+    if (game.players[game.roundWinner!].human) {
+      _roundsWon++;
+    } else {
+      _oppWins++;
+    }
+    if (_roundsWon >= lv.roundsToWin) {
+      _levelDone = true;
+      _levelWon = true;
+      _levelStars = 1 + (_myTurns <= 12 * lv.roundsToWin ? 1 : 0) + (_penalties == 0 ? 1 : 0);
+      Progress.saveStars(lv.n, _levelStars).then((first) async {
+        if (first) await Store.addCauris(lv.reward);
+        if (mounted) setState(() => _firstWin = first);
+      });
+    } else if (_oppWins >= lv.roundsToWin || game.gameOver) {
+      _levelDone = true;
+      _levelWon = false;
+    }
+  }
+
   @override
   void dispose() {
+    _turnTimer?.cancel();
     _punish?.cancel();
     game.removeListener(_onGame);
     widget.online?.leave();
@@ -259,6 +326,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     final forced = game.forcedSuit;
     _lastTick = game.evTick;
     _animateDiff();
+    if (newEvent && ev == Ev.win) _onRoundEnd();
     if (newEvent) {
       final mc = _marketCenter;
       Future.delayed(const Duration(milliseconds: 380), () {
@@ -301,12 +369,13 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             _flash('DANXOMÈ !', kGold);
             break;
           case Ev.penalty:
+            _penalties++;
             Sfx.play('attack', volume: 0.7);
             _shake.forward(from: 0);
             _flash('+2', kRed);
             break;
           case Ev.win:
-            Sfx.play('win');
+            Sfx.play(_lv != null && game.roundWinner != null && !game.players[game.roundWinner!].human ? 'attack' : 'win');
             _burst(BurstKind.confetti, Offset.zero);
             _burst(BurstKind.gold, mc);
             _award();
@@ -319,16 +388,23 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     }
     if (game.current != _lastCurrent && !game.roundOver) {
       _lastCurrent = game.current;
-      if (game.cur.human) Sfx.play('turn', volume: 0.5);
+      if (game.cur.human) {
+        _myTurns++;
+        Sfx.play('turn', volume: 0.5);
+      }
     }
     _tutorialHints();
     setState(() {});
     _scheduleAi();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncTimer();
+    });
   }
 
   Future<void> _award() async {
     if (game.roundWinner == null) return;
     await Store.addGame();
+    if (_lv != null) return;
     if (game.players[game.roundWinner!].human) {
       await Store.addCauris(max(10, game.lastRoundGain));
       if (game.gameOver) await Store.addWin();
@@ -457,6 +533,9 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     final cardW = min(size.width * 0.22, 100.0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncTimer();
+    });
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -574,7 +653,14 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
           border: Colors.white10,
           child: Row(children: [
             IconButton(onPressed: _quit, icon: const Icon(Icons.arrow_back_ios_new, size: 20, color: kCream)),
-            Expanded(child: Text(widget.tutorial ? 'Tutoriel' : 'Manche ${game.round}  ·  100 pts', textAlign: TextAlign.center, style: inter(14, bold: true))),
+            Expanded(
+                child: Text(
+                    widget.tutorial
+                        ? 'Tutoriel'
+                        : (_lv != null ? 'Niveau ${_lv!.n} · ${_lv!.king}${_lv!.roundsToWin > 1 ? '  ($_roundsWon/${_lv!.roundsToWin})' : ''}' : 'Manche ${game.round}  ·  100 pts'),
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: inter(14, bold: true))),
             IconButton(onPressed: _showPowers, icon: const Icon(Icons.help_outline_rounded, size: 22, color: kCream)),
             IconButton(
               onPressed: () => setState(() => Sfx.on = !Sfx.on),
@@ -593,7 +679,8 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     final p = game.players[i];
     final active = game.current == i && !game.roundOver;
     final key = _oppKeys.putIfAbsent(i, () => GlobalKey());
-    final n = min(p.hand.length, 7);
+    final hidden = _lv?.hiddenCounts ?? false;
+    final n = hidden ? 3 : min(p.hand.length, 7);
     return Opacity(
       opacity: p.out ? 0.35 : 1,
       child: SizedBox(
@@ -631,7 +718,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(color: kRed, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white24)),
-                  child: Text('${p.hand.length}', style: inter(12, bold: true, color: Colors.white)),
+                  child: Text(hidden ? '?' : '${p.hand.length}', style: inter(12, bold: true, color: Colors.white)),
                 ),
               ),
             ]),
@@ -746,6 +833,23 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
         ),
       ]),
       const SizedBox(height: 10),
+      if (_turnTimer != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: SizedBox(
+            width: 46,
+            height: 46,
+            child: Stack(alignment: Alignment.center, children: [
+              CircularProgressIndicator(
+                value: (_timeLeft / max(1, _lv?.turnSeconds ?? 1)).clamp(0.0, 1.0),
+                strokeWidth: 5,
+                backgroundColor: Colors.black45,
+                color: _timeLeft <= 3 ? kRed : kGold,
+              ),
+              Text('$_timeLeft', style: inter(16, bold: true, color: _timeLeft <= 3 ? kRed : kCream)),
+            ]),
+          ),
+        ),
       AnimatedSwitcher(
         duration: const Duration(milliseconds: 250),
         child: Container(
@@ -910,7 +1014,79 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
         ),
       );
 
+  Widget _levelPanel() {
+    final lv = _lv!;
+    final won = _levelWon;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 700),
+      curve: Curves.easeOutBack,
+      builder: (_, t, child) => Container(
+        color: Colors.black.withValues(alpha: 0.75 * t.clamp(0.0, 1.0)),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(22),
+        child: Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, 0.0015)
+              ..rotateX((1 - t) * 0.8)
+              ..scale(0.85 + 0.15 * t),
+            child: child,
+          ),
+        ),
+      ),
+      child: GlassBox(
+        fill: const Color(0xF21E130C),
+        border: won ? kGold : kRed,
+        radius: 26,
+        padding: const EdgeInsets.all(22),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('NIVEAU ${lv.n} · ${lv.king.toUpperCase()}', style: inter(12, color: kGold, bold: true, ls: 2)),
+          const SizedBox(height: 8),
+          Text(won ? 'Règne conquis !' : 'Défaite…', style: cinzel(30, color: won ? kGold : kCream)),
+          const SizedBox(height: 14),
+          if (won)
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (int i = 0; i < 3; i++)
+                TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: 1),
+                  duration: Duration(milliseconds: 500 + i * 350),
+                  curve: Curves.elasticOut,
+                  builder: (_, v, __) => Transform.scale(
+                    scale: i < _levelStars ? v : 1,
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: i == 1 ? 14 : 0, left: 4, right: 4),
+                      child: Icon(i < _levelStars ? Icons.star_rounded : Icons.star_outline_rounded, color: i < _levelStars ? kGold : Colors.white24, size: i == 1 ? 64 : 52),
+                    ),
+                  ),
+                ),
+            ])
+          else
+            const Icon(Icons.shield_outlined, color: kRed, size: 60),
+          const SizedBox(height: 10),
+          if (won) ...[
+            Text('Tours joués : $_myTurns  ·  Pénalités : $_penalties', style: inter(13, color: kMuted)),
+            if (_firstWin) ...[
+              const SizedBox(height: 6),
+              Text('+${lv.reward} cauris', style: inter(16, color: kGold, bold: true)),
+            ],
+            if (lv.n < levels.length) ...[
+              const SizedBox(height: 6),
+              Text('Niveau ${lv.n + 1} débloqué : ${levels[lv.n].king}', style: inter(13, color: kCream, bold: true)),
+            ],
+          ] else
+            Text('Ne lâche rien : les rois aussi ont connu des défaites.', textAlign: TextAlign.center, style: inter(13, color: kMuted)),
+          const SizedBox(height: 18),
+          GoldButton(won ? 'CONTINUER' : 'RETOUR À LA CARTE', height: 52, fontSize: 16, onTap: () => Navigator.pop(context)),
+        ]),
+      ),
+    );
+  }
+
   Widget _roundPanel() {
+    if (_lv != null && _levelDone) return _levelPanel();
     final w = game.roundWinner ?? 0;
     final winner = game.players[w];
     final order = [for (int i = 0; i < game.players.length; i++) i]..sort((a, b) => game.players[a].score - game.players[b].score);

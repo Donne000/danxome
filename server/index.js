@@ -171,13 +171,33 @@ class Room {
 
 let nextId = 1;
 const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/telecharger')) {
+    const all = req.url.includes('all');
+    const url = 'https://github.com/Donne000/danxome/releases/latest/download/' + (all ? 'Danxome.apk' : 'Danxome-arm64.apk');
+    fetch(url).then(r => {
+      if (!r.ok || !r.body) { res.writeHead(502); return res.end('Téléchargement indisponible, réessaie.'); }
+      const h = { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename="Danxome.apk"' };
+      const len = r.headers.get('content-length'); if (len) h['Content-Length'] = len;
+      res.writeHead(200, h);
+      require('stream').Readable.fromWeb(r.body).pipe(res);
+    }).catch(() => { res.writeHead(502); res.end('Téléchargement indisponible, réessaie.'); });
+    return;
+  }
   if (req.url.startsWith('/j/')) {
-    const code = req.url.slice(3).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const code = req.url.slice(3).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(`<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="background:#120C08;color:#F4EAD6;font-family:sans-serif;text-align:center;padding:40px">
-<h1 style="color:#E2B04A">DANXOMÈ</h1><p>Tu es invité dans le salon</p><h2 style="font-size:40px;letter-spacing:6px">${code}</h2>
-<p>Ouvre l'app Danxomè → <b>Amis</b> → <b>Rejoindre un salon</b> et entre ce code.</p>
-<p><a style="color:#E2B04A" href="https://github.com/Donne000/danxome/releases/latest">Télécharger l'app Danxomè</a></p></body>`);
+    return res.end(`<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Danxomè · Salon ${code}</title>
+<style>body{margin:0;background:radial-gradient(circle at 50% 0,#3A140C,#120C08 70%);color:#F4EAD6;font-family:system-ui,sans-serif;text-align:center;padding:48px 22px;min-height:100vh;box-sizing:border-box}
+h1{color:#E2B04A;letter-spacing:8px;font-family:Georgia,serif;margin:0 0 6px}.sub{color:#E2B04A;font-size:12px;letter-spacing:4px}
+.code{font-size:44px;letter-spacing:8px;font-weight:800;margin:26px 0 8px;color:#fff}.btn{display:block;max-width:340px;margin:14px auto;padding:17px;border-radius:40px;text-decoration:none;font-weight:800;font-size:17px}
+.gold{background:linear-gradient(#F2C863,#B8862F);color:#2A1606;box-shadow:0 8px 30px #E2B04A55}.ghost{border:1.5px solid #E2B04A88;color:#F4EAD6}p{color:#cdbfa6;line-height:1.5}</style>
+<body><h1>DANXOMÈ</h1><div class=sub>LE JEU DE CARTES DU BÉNIN</div>
+<p style="margin-top:34px">Tu es invité à jouer dans le salon</p><div class=code>${code}</div>
+<a class="btn gold" href="danxome://j/${code}">▶ Rejoindre la partie</a>
+<p>Tu n'as pas encore le jeu ?</p>
+<a class="btn ghost" href="/telecharger">⬇ Télécharger Danxomè</a>
+<p style="font-size:13px">Après l'installation, reviens sur ce lien et touche « Rejoindre la partie »,<br>ou ouvre l'app → <b>Amis</b> → <b>Rejoindre</b> → code <b>${code}</b>.</p>
+<p style="font-size:12px;margin-top:20px"><a href="/telecharger?all" style="color:#8a7d66">Le téléchargement ne s'installe pas ? Version universelle</a></p></body></html>`);
   }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ ok: true, game: 'Danxomè', rooms: rooms.size }));

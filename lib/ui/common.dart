@@ -41,6 +41,25 @@ class Store {
     final sp = await SharedPreferences.getInstance();
     await sp.setInt('cauris', (sp.getInt('cauris') ?? 500) + n);
   }
+  static Future<bool> spend(int n) async {
+    final sp = await SharedPreferences.getInstance();
+    final c = sp.getInt('cauris') ?? 500;
+    if (c < n) return false;
+    await sp.setInt('cauris', c - n);
+    return true;
+  }
+  static Future<bool> registered() async => (await SharedPreferences.getInstance()).getBool('registered') ?? false;
+  static Future<int> avatarColor() async => (await SharedPreferences.getInstance()).getInt('avatar') ?? 0xFF7A2E1D;
+  static Future<void> register(String name, int color, String phone) async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString('name', name);
+    await sp.setInt('avatar', color);
+    await sp.setString('phone', phone);
+    await sp.setBool('registered', true);
+    if (!sp.containsKey('player_id')) {
+      await sp.setString('player_id', 'DX${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}');
+    }
+  }
   static Future<String> name() async => (await SharedPreferences.getInstance()).getString('name') ?? 'Joueur';
   static Future<void> setName(String n) async => (await SharedPreferences.getInstance()).setString('name', n);
   static String back = 'assets/cards/dos.webp';
