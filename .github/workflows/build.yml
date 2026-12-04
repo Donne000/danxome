@@ -27,18 +27,7 @@ jobs:
           rm -rf test
           sed -i 's/android:label="danxome"/android:label="Danxomè"/' android/app/src/main/AndroidManifest.xml
           sed -i '/<application/i \    <uses-permission android:name="android.permission.INTERNET"/>' android/app/src/main/AndroidManifest.xml
-          python3 - <<'PY'
-          p='android/app/src/main/AndroidManifest.xml'; s=open(p).read()
-          f='''        <intent-filter>
-                <action android:name="android.intent.action.VIEW"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="danxome"/>
-            </intent-filter>
-            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
-        </activity>'''
-          s=s.replace('</activity>', f, 1); open(p,'w').write(s)
-          PY
+          python3 tools/manifest.py
           cat android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
