@@ -9,6 +9,8 @@ import 'ui/shop.dart';
 import 'ui/rules.dart';
 import 'ui/signup.dart';
 import 'ui/campaign.dart';
+import 'ui/royal_shop.dart';
+import 'game/pay.dart';
 import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -124,6 +126,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     _links = AppLinks().uriLinkStream.listen((uri) {
       // danxome://j/CODE  → rejoindre le salon
       final seg = [uri.host, ...uri.pathSegments].where((e) => e.isNotEmpty).toList();
+      if (seg.isNotEmpty && seg.first == 'boutique' && mounted) {
+        Navigator.of(context).push(fadeRoute(const RoyalShopScreen())).then((_) => _load());
+        return;
+      }
       final i = seg.indexOf('j');
       if (i >= 0 && i + 1 < seg.length && mounted) {
         Navigator.of(context).push(fadeRoute(OnlineLobby(mode: 'join', code: seg[i + 1].toUpperCase()))).then((_) => _load());
@@ -154,6 +160,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   Future<void> _load() async {
+    Pay.resume().then((d) {
+      if (d.isNotEmpty && mounted) _load();
+    });
     final c = await Store.cauris();
     final n = await Store.name();
     final a = await Store.avatarColor();
@@ -200,14 +209,19 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   ]),
                 ),
                 const Spacer(),
-                GlassBox(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  radius: 18,
-                  child: Row(children: [
-                    const Icon(Icons.circle, size: 10, color: kGold),
-                    const SizedBox(width: 6),
-                    Text('$cauris cauris', style: inter(14, bold: true)),
-                  ]),
+                GestureDetector(
+                  onTap: () => Navigator.of(context).push(fadeRoute(const RoyalShopScreen())).then((_) => _load()),
+                  child: GlassBox(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    radius: 18,
+                    child: Row(children: [
+                      const Icon(Icons.circle, size: 10, color: kGold),
+                      const SizedBox(width: 6),
+                      Text('$cauris', style: inter(14, bold: true)),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.add_circle, size: 18, color: kGold),
+                    ]),
+                  ),
                 ),
               ]),
               const Spacer(),

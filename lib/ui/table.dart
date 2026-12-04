@@ -202,7 +202,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
       _levelWon = true;
       _levelStars = 1 + (_myTurns <= 12 * lv.roundsToWin ? 1 : 0) + (_penalties == 0 ? 1 : 0);
       Progress.saveStars(lv.n, _levelStars).then((first) async {
-        if (first) await Store.addCauris(lv.reward);
+        if (first) await Store.addCauris(lv.reward * (await Progress.passActive() ? 2 : 1));
         if (mounted) setState(() => _firstWin = first);
       });
     } else if (_oppWins >= lv.roundsToWin || game.gameOver) {

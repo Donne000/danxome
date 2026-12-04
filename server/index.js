@@ -170,7 +170,14 @@ class Room {
 }
 
 let nextId = 1;
+const pay = require('./pay');
 const server = http.createServer((req, res) => {
+  if (req.method === 'POST' && req.url.startsWith('/pay/init')) return pay.init(req, res);
+  if (req.url.startsWith('/pay/check')) return pay.check(req, res, new URL(req.url, 'http://x'));
+  if (req.url.startsWith('/merci')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><body style="background:#120C08;color:#F4EAD6;font-family:sans-serif;text-align:center;padding:60px 20px"><h1 style="color:#E2B04A">Merci !</h1><p>Ton paiement est en cours de validation.<br>Retourne dans Danxomè : tes achats arrivent automatiquement.</p><p><a href="danxome://boutique" style="color:#E2B04A;font-weight:bold">Revenir au jeu</a></p></body>');
+  }
   if (req.url.startsWith('/telecharger')) {
     const all = req.url.includes('all');
     const url = 'https://github.com/Donne000/danxome/releases/latest/download/' + (all ? 'Danxome.apk' : 'Danxome-arm64.apk');

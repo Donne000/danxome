@@ -73,6 +73,9 @@ class Progress {
   static const maxLives = 5;
   static const regenMinutes = 20;
 
+  static Future<bool> passActive() async =>
+      ((await SharedPreferences.getInstance()).getInt('pass_until') ?? 0) > DateTime.now().millisecondsSinceEpoch;
+
   static Future<Map<int, int>> stars() async {
     final sp = await SharedPreferences.getInstance();
     final m = <int, int>{};
@@ -89,6 +92,7 @@ class Progress {
 
   static Future<bool> isOpen(int n) async {
     if (n <= 3) return true;
+    if (await passActive()) return true;
     final s = await stars();
     if ((s[n - 1] ?? 0) > 0) return true;
     return (await bought()).contains(n);

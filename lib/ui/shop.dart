@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'common.dart';
+import 'royal_shop.dart';
 
 class ShopScreen extends StatefulWidget {
   const ShopScreen({super.key});
@@ -167,25 +168,29 @@ class _ShopScreenState extends State<ShopScreen> {
               ]
             ]),
             const SizedBox(height: 22),
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(22),
-                gradient: const LinearGradient(colors: [Color(0xFF7A2E1D), Color(0xFF2A0E08)]),
-                border: Border.all(color: kGold.withValues(alpha: 0.7)),
-              ),
-              child: Row(children: [
-                const Icon(Icons.workspace_premium, color: kGold, size: 34),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Pass Roi du Danxomè', style: playfair(18)),
-                    Text('Dos exclusifs, salons privés illimités, badge doré.', style: inter(12, color: const Color(0xFFE9C98A))),
-                    const SizedBox(height: 6),
-                    Text('Bientôt disponible · paiement Mobile Money', style: inter(11, color: kGold, bold: true)),
-                  ]),
+            GestureDetector(
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RoyalShopScreen())).then((_) => _load()),
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  gradient: const LinearGradient(colors: [Color(0xFF7A2E1D), Color(0xFF2A0E08)]),
+                  border: Border.all(color: kGold.withValues(alpha: 0.7)),
                 ),
-              ]),
+                child: Row(children: [
+                  const Icon(Icons.storefront, color: kGold, size: 34),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Boutique royale', style: playfair(18)),
+                      Text('Cauris, Pass Roi, Royaume complet', style: inter(12, color: const Color(0xFFE9C98A))),
+                      const SizedBox(height: 6),
+                      Text('Paiement MTN · Moov · Celtiis', style: inter(11, color: kGold, bold: true)),
+                    ]),
+                  ),
+                  const Icon(Icons.chevron_right, color: kCream),
+                ]),
+              ),
             ),
             const SizedBox(height: 30),
           ]),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../game/levels.dart';
 import 'common.dart';
 import 'table.dart';
+import 'royal_shop.dart';
 
 class CampaignScreen extends StatefulWidget {
   const CampaignScreen({super.key});
@@ -58,7 +59,7 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
   }
 
   Future<void> _openChest() async {
-    final gain = 40 + Random().nextInt(61);
+    final gain = (40 + Random().nextInt(61)) * (await Progress.passActive() ? 2 : 1);
     await Progress.openChest();
     await Store.addCauris(gain);
     Sfx.play('win');
@@ -88,6 +89,11 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
     } else {
       _toast('Pas assez de cauris (50 nécessaires).');
     }
+    _load();
+  }
+
+  Future<void> _shop() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RoyalShopScreen()));
     _load();
   }
 
@@ -158,6 +164,19 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
                   _toast('Pas assez de cauris. Joue les niveaux ouverts ou ouvre le coffre du jour !');
                 }
               }),
+              const SizedBox(height: 10),
+              GestureDetector(
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _shop();
+                },
+                child: Container(
+                  height: 50,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(25), border: Border.all(color: kGold)),
+                  child: Text('👑  Royaume complet · 3 000 F', style: inter(15, bold: true, color: kGold)),
+                ),
+              ),
             ],
           ]),
         ),
@@ -227,7 +246,7 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
                 Expanded(child: Text('Les 12 règnes', style: playfair(22))),
                 _pill(Icons.favorite, '$_lives', kRed, onTap: _lives < Progress.maxLives ? _refill : null),
                 const SizedBox(width: 6),
-                _pill(Icons.circle, '$_cauris', kGold),
+                _pill(Icons.circle, '$_cauris', kGold, onTap: _shop),
                 const SizedBox(width: 6),
                 _pill(Icons.star_rounded, '$starsTotal/${total * 3}', kGold),
               ]),

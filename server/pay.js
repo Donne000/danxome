@@ -1,0 +1,109 @@
+// Paiements Mobile Money via SasPay (https://docs.saspay.me) — sans base de données :
+// l'identifiant de commande contient le produit, et le montant est revérifié auprès de SasPay.
+const crypto = require('crypto');
+
+const PRODUCTS = {
+  sac300:     { price: 300,  label: 'Petit sac de cauris' },
+  sac1000:    { price: 1000, label: 'Grand sac de cauris' },
+  tresor3000: { price: 3000, label: 'Trésor royal' },
+  pass1000:   { price: 1000, label: 'Pass Roi (30 jours)' },
+  grands1500: { price: 1500, label: 'Pack Grands Rois' },
+  royaume3000:{ price: 3000, label: 'Royaume complet' },
+};
+const DIAL = { '229': 'BJ', '225': 'CI', '221': 'SN', '228': 'TG', '226': 'BF', '223': 'ML', '227': 'NE', '237': 'CM' };
+
+const key = () => process.env.SASPAY_SECRET_KEY || '';
+const base = () => (process.env.SASPAY_BASE_URL || (key().startsWith('sk_test_') ? 'https://sandbox-api.saspay.me/api/v1' : 'https://api.saspay.me/api/v1')).replace(/\/$/, '');
+
+async function sas(method, path, body, idem) {
+  const r = await fetch(base() + path, {
+    method,
+    headers: { authorization: 'Bearer ' + key(), accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}), ...(idem ? { 'idempotency-key': idem } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(25000),
+  });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || (j && j.success === false)) {
+    const msg = j?.data?.detail || j?.data?.message || j?.message || ('HTTP ' + r.status);
+    console.warn('SasPay', method, path, r.status, JSON.stringify(j));
+    throw new Error(msg);
+  }
+  return j?.data ?? j;
+}
+
+function status(s) {
+  const v = String(s ?? '').toUpperCase();
+  if (['SUCCESS', 'SUCCESSFUL', 'PAID', 'COMPLETED', 'COMPLETE', 'SUCCEEDED', 'APPROVED', 'CONFIRMED', 'VALIDATED'].includes(v)) return 'SUCCEEDED';
+  if (['FAILED', 'FAILURE', 'CANCELLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'DECLINED', 'ERROR'].includes(v)) return 'FAILED';
+  return 'PENDING';
+}
+
+function readBody(req) {
+  return new Promise((ok, ko) => {
+    let b = '';
+    req.on('data', c => { b += c; if (b.length > 10000) req.destroy(); });
+    req.on('end', () => { try { ok(JSON.parse(b || '{}')); } catch (e) { ko(e); } });
+    req.on('error', ko);
+  });
+}
+
+function send(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+  res.end(JSON.stringify(obj));
+}
+
+async function init(req, res) {
+  try {
+    if (!/^sk_(test|live)_/.test(key())) return send(res, 503, { error: 'Paiement bientôt disponible.' });
+    const b = await readBody(req);
+    const p = PRODUCTS[b.product];
+    if (!p) return send(res, 400, { error: 'Produit inconnu' });
+    let digits = String(b.phone || '').replace(/\D/g, '');
+    if (digits.length === 10 && digits.startsWith('01')) digits = '229' + digits; // numéro béninois local
+    const dial = Object.keys(DIAL).find(d => digits.startsWith(d));
+    if (!dial) return send(res, 400, { error: 'Numéro Mobile Money invalide (ex. 01 XX XX XX XX)' });
+    const country = DIAL[dial];
+    const op = String(b.operator || 'mtn').toLowerCase().replace(/[^a-z]/g, '');
+    const player = String(b.player || 'DX').replace(/[^A-Za-z0-9]/g, '').slice(0, 20) || 'DX';
+    const order = `${b.product}.${player}.${crypto.randomBytes(5).toString('hex')}`;
+    const name = String(b.name || 'Joueur').slice(0, 30);
+    const d = await sas('POST', '/payments/softpay/', {
+      amount: p.price.toFixed(2),
+      currency: 'XOF',
+      country,
+      network: `${op}_${country}`.toLowerCase(),
+      description: `Danxomè — ${p.label}`,
+      customer: { email: `${player.toLowerCase()}@joueurs.danxome.bj`, first_name: name, last_name: 'Danxomè', phone: '+' + digits },
+      metadata: { danxome_order: order },
+      return_url: 'https://danxome.onrender.com/merci',
+    }, order);
+    send(res, 200, { order, ref: d.id, status: status(d.status), checkoutUrl: d.checkout_url || null, price: p.price });
+  } catch (e) {
+    send(res, 502, { error: e.message || 'Erreur de paiement' });
+  }
+}
+
+async function check(req, res, url) {
+  try {
+    const ref = String(url.searchParams.get('ref') || '').replace(/[^A-Za-z0-9_\-]/g, '');
+    const order = String(url.searchParams.get('order') || '');
+    const product = order.split('.')[0];
+    const p = PRODUCTS[product];
+    if (!ref || !p) return send(res, 400, { error: 'Commande inconnue' });
+    const d = await sas('GET', `/payments/${ref}/verify/`);
+    const pick = (...ks) => { for (const k of ks) { const v = d?.[k] ?? d?.transaction?.[k] ?? d?.payment?.[k]; if (v != null && v !== '') return v; } return null; };
+    let st = status(pick('status', 'payment_status', 'transaction_status', 'state'));
+    const amount = Number(pick('amount'));
+    const meta = pick('metadata');
+    // Anti-fraude : le montant payé et la commande doivent correspondre au produit.
+    if (st === 'SUCCEEDED') {
+      if (Number.isFinite(amount) && amount > 0 && amount + 0.5 < p.price) st = 'FAILED';
+      if (meta && meta.danxome_order && meta.danxome_order !== order) st = 'FAILED';
+    }
+    send(res, 200, { status: st, product });
+  } catch (e) {
+    send(res, 502, { error: e.message || 'Vérification impossible' });
+  }
+}
+
+module.exports = { init, check, PRODUCTS };
