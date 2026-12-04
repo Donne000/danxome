@@ -6,6 +6,8 @@ import 'ui/table.dart';
 import 'ui/kings.dart';
 import 'ui/online_ui.dart';
 import 'ui/shop.dart';
+import 'ui/rules.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -109,6 +111,29 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   void initState() {
     super.initState();
     _load();
+    _firstLaunch();
+  }
+
+  Future<void> _firstLaunch() async {
+    final sp = await SharedPreferences.getInstance();
+    if (sp.getBool('tutoAsked') == true || sp.getBool('tutoDone') == true) return;
+    await sp.setBool('tutoAsked', true);
+    await Future.delayed(const Duration(milliseconds: 700));
+    if (!mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: const Color(0xFF1E130C),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: const BorderSide(color: kGold)),
+        title: Text('Première partie ?', style: playfair(22)),
+        content: Text('Apprends les règles du Danxomè en 2 minutes avec une partie guidée.', style: inter(14, color: kCream)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text('Plus tard', style: inter(14, color: kMuted))),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: Text('Comment jouer', style: inter(14, color: kGold, bold: true))),
+        ],
+      ),
+    );
+    if (go == true && mounted) Navigator.of(context).push(fadeRoute(const RulesScreen()));
   }
 
   Future<void> _load() async {
@@ -194,7 +219,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 const SizedBox(width: 10),
                 Expanded(child: _tile(Icons.groups_outlined, 'Amis', () => Navigator.of(context).push(fadeRoute(const FriendsScreen())).then((_) => _load()))),
               ]),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: _tile(Icons.menu_book_rounded, 'Comment jouer', () => Navigator.of(context).push(fadeRoute(const RulesScreen())).then((_) => _load()))),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _tile(Icons.school_rounded, 'Tutoriel', () => Navigator.of(context)
+                      .push(fadeRoute(const TableScreen(opponents: 1, level: 0, tutorial: true)))
+                      .then((_) => _load())),
+                ),
+              ]),
+              const SizedBox(height: 10),
               GestureDetector(
                 onTap: () => Navigator.of(context).push(fadeRoute(const KingsScreen())),
                 child: Container(

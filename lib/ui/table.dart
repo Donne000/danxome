@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../game/model.dart';
 import '../game/online.dart';
 import 'common.dart';
+import 'fx.dart';
 
 class TableScreen extends StatefulWidget {
   final int opponents;
   final int level;
   final OnlineGame? online;
-  const TableScreen({super.key, required this.opponents, required this.level, this.online});
+  final bool tutorial;
+  const TableScreen({super.key, required this.opponents, required this.level, this.online, this.tutorial = false});
   @override
   State<TableScreen> createState() => _TableScreenState();
 }
@@ -20,12 +23,33 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   int _lastTick = -1;
   int _lastCurrent = -1;
   Timer? _punish;
-  bool _awarded = false;
 
-  // overlays
+  final _rootKey = GlobalKey();
+  final _marketKey = GlobalKey();
+  final _pileKey = GlobalKey();
+  final _handKey = GlobalKey();
+  final Map<int, GlobalKey> _oppKeys = {};
+
+  final List<FlyerData> _flyers = [];
+  final List<BurstData> _bursts = [];
+  int _fxId = 0;
+  int _prevTopId = -999;
+  int _prevRound = -1;
+  List<int> _prevCounts = [];
+  int _prevCurrent = -1;
+  bool _hideTop = false;
+  bool _handHidden = false;
+
   String? _bigText;
   Color _bigColor = kRed;
   late final AnimationController _bigAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300));
+  late final AnimationController _shake = AnimationController(vsync: this, duration: const Duration(milliseconds: 450));
+  late final AnimationController _sheen = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))..repeat();
+  late final AnimationController _glow = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat(reverse: true);
+  double _dirTurns = 0;
+
+  String? _coach;
+  final Set<String> _coachSeen = {};
 
   static const _names = ['Afi', 'Codjo', 'Sènami'];
   static const _colors = [Color(0xFF1F5C45), Color(0xFF2F4E86), Color(0xFF8A5A1C)];
@@ -36,16 +60,89 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     if (widget.online != null) {
       game = widget.online!;
       _lastTick = game.evTick;
+      _snapshot();
       game.addListener(_onGame);
       return;
     }
     final players = <Player>[Player('Toi', human: true, color: const Color(0xFF7A2E1D))];
-    for (int i = 0; i < widget.opponents; i++) {
-      players.add(Player(_names[i], level: widget.level, color: _colors[i]));
+    final n = widget.tutorial ? 1 : widget.opponents;
+    for (int i = 0; i < n; i++) {
+      players.add(Player(_names[i], level: widget.tutorial ? 0 : widget.level, color: _colors[i]));
     }
     game = Game(players);
     game.addListener(_onGame);
-    WidgetsBinding.instance.addPostFrameCallback((_) => game.newRound());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      game.newRound();
+      if (widget.tutorial) _rigTutorial();
+    });
+  }
+
+  void _rigTutorial() {
+    final h = game.human, ai = game.players[1];
+    final top = game.top;
+    final all = [...h.hand, ...ai.hand, ...game.drawPile];
+    PCard take(bool Function(PCard) f) {
+      final c = all.firstWhere(f, orElse: () => all.first);
+      all.remove(c);
+      return c;
+    }
+
+    final want = <PCard>[
+      take((c) => c.suit == top.suit && c.value >= 2 && c.value <= 9 && c.value != 7),
+      take((c) => c.value == 11 && c.suit != top.suit),
+      take((c) => c.value == 12),
+      take((c) => c.value == 13 && c.suit == top.suit),
+      take((c) => c.isZ),
+      take((c) => c.value == 1 && c.suit != top.suit),
+    ];
+    final aiWant = <PCard>[
+      take((c) => c.value == 11),
+      take((c) => c.value == 5),
+      take((c) => c.value == 6),
+      take((c) => c.value == 8),
+      take((c) => c.value == 4),
+      take((c) => c.value == 3),
+    ];
+    h.hand
+      ..clear()
+      ..addAll(want);
+    ai.hand
+      ..clear()
+      ..addAll(aiWant);
+    game.drawPile
+      ..clear()
+      ..addAll(all..shuffle());
+    game.current = 0;
+    game.message = 'Bienvenue dans le tutoriel !';
+    _say('start',
+        'Bienvenue ! Le but : poser toutes tes cartes. Les cartes que tu peux jouer brillent en doré. Pose une carte de la même enseigne ou de la même valeur que le Marché (au centre).');
+    _snapshot();
+    setState(() {});
+  }
+
+  void _say(String key, String text) {
+    if (!widget.tutorial || _coachSeen.contains(key)) return;
+    _coachSeen.add(key);
+    setState(() => _coach = text);
+  }
+
+  void _tutorialHints() {
+    if (!widget.tutorial || game.roundOver || !game.cur.human) return;
+    final h = game.human;
+    if (game.pendingDraw > 0) {
+      _say('attack',
+          'On t\'attaque (+${game.pendingDraw}) ! Réponds avec un 1 ou une Agojie pour renvoyer l\'attaque, ou avec le Zangbéto pour l\'annuler. Sinon, touche la pioche pour prendre les cartes.');
+    } else if (game.replay) {
+      _say('king', 'Le Roi te fait rejouer immédiatement ! Pose une autre carte (ou pioche si tu ne peux pas).');
+    } else if (h.hand.length == 2) {
+      _say('call', 'Plus que 2 cartes : appuie sur le bouton rouge DANXOMÈ ! avant de poser ta prochaine carte, sinon +2 cartes de pénalité.');
+    } else if (game.forcedSuit != null) {
+      _say('queen', 'Une Reine-mère a imposé l\'enseigne ${suitName[game.forcedSuit]}. Joue cette enseigne (ou une Reine-mère, ou un Zangbéto).');
+    } else if (game.playable(h).isEmpty) {
+      _say('draw', 'Aucune carte possible : touche la pioche, à gauche du Marché.');
+    } else if (h.hand.any((c) => c.value == 12) && _coachSeen.length >= 2) {
+      _say('queen2', 'Astuce : la Reine-mère se pose sur n\'importe quelle carte et te laisse choisir l\'enseigne suivante.');
+    }
   }
 
   @override
@@ -54,7 +151,98 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     game.removeListener(_onGame);
     widget.online?.leave();
     _bigAnim.dispose();
+    _shake.dispose();
+    _sheen.dispose();
+    _glow.dispose();
     super.dispose();
+  }
+
+  Rect? _rectOf(GlobalKey? k) {
+    final ctx = k?.currentContext;
+    final root = _rootKey.currentContext?.findRenderObject() as RenderBox?;
+    if (ctx == null || root == null) return null;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) return null;
+    final tl = box.localToGlobal(Offset.zero, ancestor: root);
+    final br = box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: root);
+    return Rect.fromPoints(tl, br);
+  }
+
+  Rect _cardRectAt(Rect? r, double w) {
+    final c = r?.center ?? const Offset(200, 400);
+    return Rect.fromCenter(center: c, width: w, height: w * 1.4);
+  }
+
+  double get _cardW => min(MediaQuery.of(context).size.width * 0.22, 100.0);
+
+  Rect _playerRect(int i) {
+    if (game.players[i].human) {
+      final h = _rectOf(_handKey);
+      if (h == null) return _cardRectAt(null, _cardW);
+      return Rect.fromCenter(center: Offset(h.center.dx, h.center.dy + 10), width: _cardW, height: _cardW * 1.4);
+    }
+    return _cardRectAt(_rectOf(_oppKeys[i]), _cardW * 0.45);
+  }
+
+  void _snapshot() {
+    _prevCounts = [for (final p in game.players) p.hand.length];
+    _prevTopId = game.pile.isEmpty ? -999 : game.top.id;
+    _prevRound = game.round;
+    _prevCurrent = game.current;
+  }
+
+  void _burst(BurstKind k, Offset at) => _bursts.add(BurstData(_fxId++, k, at));
+
+  Offset get _marketCenter => _rectOf(_marketKey)?.center ?? const Offset(200, 380);
+
+  void _animateDiff() {
+    if (game.pile.isEmpty) return;
+    final cw = _cardW;
+    final pileR = _cardRectAt(_rectOf(_pileKey), cw * 1.15);
+    final marketR = _cardRectAt(_rectOf(_marketKey), cw * 1.15);
+    if (game.round != _prevRound) {
+      _handHidden = true;
+      int k = 0;
+      for (int r = 0; r < 6; r++) {
+        for (final i in game.activeIdx) {
+          _flyers.add(FlyerData(
+              id: _fxId++, face: Store.back, back: Store.back, faceDown: true, from: pileR, to: _playerRect(i), delayMs: k * 55, rotTo: game.players[i].human ? 0 : 0.4));
+          k++;
+        }
+      }
+      _flyers.add(FlyerData(id: _fxId++, face: game.top.asset, back: Store.back, flip: true, from: pileR, to: marketR, delayMs: k * 55 + 100));
+      _hideTop = true;
+      Sfx.play('draw', volume: 0.5);
+      Future.delayed(Duration(milliseconds: k * 55 + 350), () {
+        if (mounted) setState(() => _handHidden = false);
+      });
+      _snapshot();
+      return;
+    }
+    final counts = [for (final p in game.players) p.hand.length];
+    if (game.top.id != _prevTopId) {
+      int actor = _prevCurrent;
+      for (int i = 0; i < counts.length && i < _prevCounts.length; i++) {
+        if (counts[i] < _prevCounts[i]) {
+          actor = i;
+          break;
+        }
+      }
+      if (actor < 0 || actor >= game.players.length) actor = 0;
+      final isMe = game.players[actor].human;
+      final rotTo = (((game.top.id * 37) % 21) - 10) / 110;
+      _flyers.add(FlyerData(id: _fxId++, face: game.top.asset, back: Store.back, flip: !isMe, from: _playerRect(actor), to: marketR, rotFrom: isMe ? 0 : 0.5, rotTo: rotTo));
+      _hideTop = true;
+    }
+    for (int i = 0; i < counts.length && i < _prevCounts.length; i++) {
+      final d = counts[i] - _prevCounts[i];
+      if (d > 0) {
+        for (int k = 0; k < min(d, 8); k++) {
+          _flyers.add(FlyerData(id: _fxId++, face: Store.back, back: Store.back, faceDown: true, from: pileR, to: _playerRect(i), delayMs: 80 + k * 110, rotTo: 0.3));
+        }
+      }
+    }
+    _snapshot();
   }
 
   void _flash(String t, Color c) {
@@ -65,59 +253,75 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
 
   void _onGame() {
     if (!mounted) return;
-    if (game.evTick != _lastTick) {
-      _lastTick = game.evTick;
-      switch (game.lastEv) {
-        case Ev.play:
-          Sfx.play('card');
-          break;
-        case Ev.draw:
-          Sfx.play('draw');
-          break;
-        case Ev.attack:
-          Sfx.play('attack');
-          _flash('+${game.pendingDraw}', kRed);
-          break;
-        case Ev.reverse:
-          Sfx.play('card');
-          _flash('⟲', kGold);
-          break;
-        case Ev.skip:
-          Sfx.play('card');
-          _flash('PIROGUE', kGold);
-          break;
-        case Ev.replay:
-          Sfx.play('card');
-          _flash('REJOUE', kGold);
-          break;
-        case Ev.queen:
-          Sfx.play('card');
-          _flash(suitName[game.forcedSuit]!.toUpperCase(), suitColor[game.forcedSuit]!);
-          break;
-        case Ev.zangbeto:
-          Sfx.play('attack', volume: 0.6);
-          _flash('ZANGBÉTO', const Color(0xFF8A5A1C));
-          break;
-        case Ev.danxome:
-          Sfx.play('danxome');
-          _flash('DANXOMÈ !', kGold);
-          break;
-        case Ev.penalty:
-          Sfx.play('attack', volume: 0.7);
-          _flash('+2', kRed);
-          break;
-        case Ev.win:
-          Sfx.play('win');
-          _award();
-          break;
-        case Ev.none:
-          break;
-      }
+    final newEvent = game.evTick != _lastTick;
+    final ev = game.lastEv;
+    final pending = game.pendingDraw;
+    final forced = game.forcedSuit;
+    _lastTick = game.evTick;
+    _animateDiff();
+    if (newEvent) {
+      final mc = _marketCenter;
+      Future.delayed(const Duration(milliseconds: 380), () {
+        if (!mounted) return;
+        switch (ev) {
+          case Ev.play:
+            break;
+          case Ev.draw:
+            Sfx.play('draw');
+            break;
+          case Ev.attack:
+            Sfx.play('attack');
+            _flash('+$pending', kRed);
+            _burst(BurstKind.sparks, mc);
+            _shake.forward(from: 0);
+            break;
+          case Ev.reverse:
+            _dirTurns += 0.5;
+            _flash('⟲', kGold);
+            break;
+          case Ev.skip:
+            _flash('PIROGUE', kGold);
+            break;
+          case Ev.replay:
+            _burst(BurstKind.gold, mc);
+            _flash('REJOUE', kGold);
+            break;
+          case Ev.queen:
+            _burst(BurstKind.rays, mc);
+            if (forced != null) _flash(suitName[forced]!.toUpperCase(), suitColor[forced]!);
+            break;
+          case Ev.zangbeto:
+            Sfx.play('attack', volume: 0.6);
+            _burst(BurstKind.smoke, mc);
+            _flash('ZANGBÉTO', const Color(0xFF8A5A1C));
+            break;
+          case Ev.danxome:
+            Sfx.play('danxome');
+            _burst(BurstKind.rays, _rectOf(_handKey)?.center ?? mc);
+            _flash('DANXOMÈ !', kGold);
+            break;
+          case Ev.penalty:
+            Sfx.play('attack', volume: 0.7);
+            _shake.forward(from: 0);
+            _flash('+2', kRed);
+            break;
+          case Ev.win:
+            Sfx.play('win');
+            _burst(BurstKind.confetti, Offset.zero);
+            _burst(BurstKind.gold, mc);
+            _award();
+            break;
+          case Ev.none:
+            break;
+        }
+        setState(() {});
+      });
     }
     if (game.current != _lastCurrent && !game.roundOver) {
       _lastCurrent = game.current;
       if (game.cur.human) Sfx.play('turn', volume: 0.5);
     }
+    _tutorialHints();
     setState(() {});
     _scheduleAi();
   }
@@ -129,28 +333,30 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
       await Store.addCauris(max(10, game.lastRoundGain));
       if (game.gameOver) await Store.addWin();
     }
-    _awarded = true;
+    if (widget.tutorial) {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setBool('tutoDone', true);
+    }
   }
 
   void _scheduleAi() {
     if (widget.online != null) return;
     if (_aiBusy || game.roundOver || game.cur.human) return;
+    if (widget.tutorial && _coach != null) return;
     _aiBusy = true;
-    final d = 750 + Random().nextInt(650) + (game.replay ? 250 : 0);
+    final d = 950 + Random().nextInt(600) + (game.replay ? 300 : 0) + (_handHidden ? 1800 : 0);
     Future.delayed(Duration(milliseconds: d), () {
       _aiBusy = false;
       if (!mounted || game.roundOver || game.cur.human) return;
+      if (widget.tutorial && _coach != null) return;
       game.aiMove();
     });
   }
 
-  bool get _myTurn => !game.roundOver && game.cur.human;
+  bool get _myTurn => !game.roundOver && game.cur.human && !_handHidden;
 
   Future<void> _tapCard(PCard c) async {
-    if (!_myTurn || !game.canPlay(c)) {
-      if (_myTurn) HapticFeedbackLite.light();
-      return;
-    }
+    if (!_myTurn || !game.canPlay(c)) return;
     Suit? chosen;
     if (c.value == 12) {
       chosen = await _pickSuit();
@@ -160,7 +366,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     final h = game.human;
     if (widget.online == null && !game.roundOver && h.hand.length == 1 && !h.called) {
       _punish?.cancel();
-      _punish = Timer(const Duration(milliseconds: 2600), () {
+      _punish = Timer(Duration(milliseconds: widget.tutorial ? 6000 : 2600), () {
         if (mounted && !game.roundOver) game.punishHuman();
       });
     }
@@ -218,6 +424,35 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     if (ok == true && mounted) Navigator.pop(context);
   }
 
+  void _showPowers() => showModalBottomSheet(
+        context: context,
+        backgroundColor: const Color(0xFF1E130C),
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        builder: (_) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.75,
+          builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.all(20), children: [
+            Text('Les pouvoirs', style: playfair(22)),
+            const SizedBox(height: 12),
+            for (final p in powersList)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(children: [
+                  CardImage(p.$1, width: 46),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(p.$2, style: inter(15, bold: true, color: kGold)),
+                      Text(p.$3, style: inter(13, color: kMuted)),
+                    ]),
+                  ),
+                ]),
+              ),
+          ]),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
@@ -228,32 +463,108 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
         if (!didPop) _quit();
       },
       child: Scaffold(
-        body: Stack(fit: StackFit.expand, children: [
-          Image.asset('assets/img/iroko.jpg', fit: BoxFit.cover),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(radius: 1.0, colors: [Color(0x10000000), Color(0xCC000000)]),
+        body: AnimatedBuilder(
+          animation: _shake,
+          builder: (_, child) {
+            final t = _shake.value;
+            final dx = (t == 0 || t == 1) ? 0.0 : sin(t * 46) * 9 * (1 - t);
+            return Transform.translate(offset: Offset(dx, 0), child: child);
+          },
+          child: Stack(key: _rootKey, fit: StackFit.expand, children: [
+            Image.asset('assets/img/iroko.jpg', fit: BoxFit.cover),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(center: Alignment(0, -0.1), radius: 1.05, colors: [Color(0x00000000), Color(0xD9000000)], stops: [0.25, 1]),
+              ),
             ),
-          ),
-          if (game.pile.isNotEmpty)
-            SafeArea(
-              child: Column(children: [
-                _topBar(),
-                const SizedBox(height: 6),
-                _opponents(),
-                Expanded(child: _center(cardW)),
-                _actions(),
-                const SizedBox(height: 6),
-                _hand(size.width, cardW),
-                const SizedBox(height: 10),
-              ]),
-            ),
-          _bigOverlay(),
-          if (game.roundOver) _roundPanel(),
-        ]),
+            if (game.pile.isNotEmpty)
+              SafeArea(
+                child: Column(children: [
+                  _topBar(),
+                  const SizedBox(height: 6),
+                  _opponents(),
+                  Expanded(child: _center(cardW)),
+                  _actions(),
+                  const SizedBox(height: 6),
+                  _hand(size.width, cardW),
+                  const SizedBox(height: 10),
+                ]),
+              ),
+            for (final f in _flyers)
+              Positioned.fill(
+                key: ValueKey('f${f.id}'),
+                child: IgnorePointer(child: Flyer(
+                  d: f,
+                  onDone: () {
+                    if (!mounted) return;
+                    setState(() {
+                      _flyers.remove(f);
+                      _hideTop = _flyers.any((x) => !x.faceDown);
+                    });
+                    if (!f.faceDown) Sfx.play('card', volume: 0.7);
+                  },
+                )),
+              ),
+            for (final b in _bursts)
+              Positioned.fill(
+                key: ValueKey('b${b.id}'),
+                child: IgnorePointer(child: Burst(
+                  d: b,
+                  onDone: () {
+                    if (mounted) setState(() => _bursts.remove(b));
+                  },
+                )),
+              ),
+            _bigOverlay(),
+            if (_coach != null) _coachBubble(),
+            if (game.roundOver && _flyers.isEmpty) _roundPanel(),
+          ]),
+        ),
       ),
     );
   }
+
+  Widget _coachBubble() => Positioned(
+        left: 16,
+        right: 16,
+        top: MediaQuery.of(context).padding.top + 70,
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xF21E130C),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: kGold, width: 1.5),
+              boxShadow: [BoxShadow(color: kGold.withValues(alpha: 0.35), blurRadius: 24)],
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.school, color: kGold),
+                const SizedBox(width: 8),
+                Text('TUTORIEL', style: inter(12, color: kGold, bold: true, ls: 3)),
+              ]),
+              const SizedBox(height: 8),
+              Text(_coach!, style: inter(14).copyWith(height: 1.45)),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() => _coach = null);
+                    _scheduleAi();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
+                    decoration: BoxDecoration(color: kGold, borderRadius: BorderRadius.circular(18)),
+                    child: Text('COMPRIS', style: inter(13, bold: true, color: kDark)),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
 
   Widget _topBar() => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -263,9 +574,10 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
           border: Colors.white10,
           child: Row(children: [
             IconButton(onPressed: _quit, icon: const Icon(Icons.arrow_back_ios_new, size: 20, color: kCream)),
-            Expanded(child: Text('Manche ${game.round}  ·  100 pts', textAlign: TextAlign.center, style: inter(14, bold: true))),
+            Expanded(child: Text(widget.tutorial ? 'Tutoriel' : 'Manche ${game.round}  ·  100 pts', textAlign: TextAlign.center, style: inter(14, bold: true))),
+            IconButton(onPressed: _showPowers, icon: const Icon(Icons.help_outline_rounded, size: 22, color: kCream)),
             IconButton(
-              onPressed: () => Sfx.on = !Sfx.on,
+              onPressed: () => setState(() => Sfx.on = !Sfx.on),
               icon: Icon(Sfx.on ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 22, color: kCream),
             ),
           ]),
@@ -274,33 +586,58 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
 
   Widget _opponents() {
     final ops = [for (int i = 0; i < game.players.length; i++) if (!game.players[i].human) i];
-    return Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-      for (final i in ops) _opp(i),
-    ]);
+    return Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [for (final i in ops) _opp(i)]);
   }
 
   Widget _opp(int i) {
     final p = game.players[i];
     final active = game.current == i && !game.roundOver;
+    final key = _oppKeys.putIfAbsent(i, () => GlobalKey());
+    final n = min(p.hand.length, 7);
     return Opacity(
       opacity: p.out ? 0.35 : 1,
       child: SizedBox(
-        width: 96,
+        width: 100,
         child: Column(children: [
-          Stack(clipBehavior: Clip.none, children: [
-            Avatar(p.name[0], p.color, size: 56, active: active),
-            Positioned(
-              right: -8,
-              top: -4,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(color: kRed, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white24)),
-                child: Text('${p.hand.length}', style: inter(12, bold: true, color: Colors.white)),
+          SizedBox(
+            width: 100,
+            height: 66,
+            child: Stack(clipBehavior: Clip.none, children: [
+              for (int k = 0; k < n; k++)
+                Positioned(
+                  top: 0,
+                  left: 36 + (k - (n - 1) / 2) * 7,
+                  child: Transform(
+                    alignment: Alignment.bottomCenter,
+                    transform: Matrix4.identity()
+                      ..setEntry(3, 2, 0.002)
+                      ..rotateX(0.5)
+                      ..rotateZ((k - (n - 1) / 2) * 0.16),
+                    child: CardImage(Store.back, width: 28),
+                  ),
+                ),
+              Positioned(
+                left: 25,
+                top: 14,
+                child: AnimatedBuilder(
+                  animation: _glow,
+                  builder: (_, child) => Transform.scale(scale: active ? 1 + _glow.value * 0.06 : 1, child: child),
+                  child: KeyedSubtree(key: key, child: Avatar(p.name[0], p.color, size: 50, active: active)),
+                ),
               ),
-            ),
-          ]),
-          const SizedBox(height: 4),
-          Text(p.name, style: inter(12, bold: true)),
+              Positioned(
+                right: 12,
+                top: 8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(color: kRed, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white24)),
+                  child: Text('${p.hand.length}', style: inter(12, bold: true, color: Colors.white)),
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 2),
+          Text(p.name, style: inter(12, bold: true), overflow: TextOverflow.ellipsis),
           Text(p.out ? 'Éliminé' : '${p.score} pts', style: inter(10, color: kMuted)),
           if (p.called && p.hand.length == 1)
             Container(
@@ -318,59 +655,95 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
 
   Widget _center(double cardW) {
     final top = game.top;
-    final under = game.pile.length >= 2 ? game.pile[game.pile.length - 2] : null;
+    final pile = game.pile;
+    final under = pile.length >= 2 ? pile[pile.length - 2] : null;
+    final shownTop = _hideTop ? under : top;
     final myTurn = _myTurn;
     final mustDraw = myTurn && game.playable(game.human).isEmpty;
     final w = cardW * 1.15;
-    return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-      Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
-        // pioche
-        GestureDetector(
-          onTap: myTurn ? game.draw : null,
-          child: Column(children: [
-            SizedBox(
-              width: w + 8,
-              height: w * 1.4 + 8,
+    final table = Container(
+      padding: const EdgeInsets.fromLTRB(26, 22, 26, 22),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(34),
+        gradient: const RadialGradient(colors: [Color(0xFF3B5A3A), Color(0xFF1C2E1C)], radius: 0.9),
+        border: Border.all(color: const Color(0xFF8A5A1C), width: 6),
+        boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 40, offset: Offset(0, 24))],
+      ),
+      child: Stack(clipBehavior: Clip.none, children: [
+        Positioned.fill(
+          child: Opacity(opacity: 0.08, child: ClipRRect(borderRadius: BorderRadius.circular(22), child: Image.asset('assets/img/tissu.jpg', fit: BoxFit.cover))),
+        ),
+        Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
+          GestureDetector(
+            onTap: myTurn ? game.draw : null,
+            child: SizedBox(
+              key: _pileKey,
+              width: w + 10,
+              height: w * 1.4 + 10,
               child: Stack(children: [
-                for (int k = 0; k < 3; k++)
-                  Positioned(left: k * 2.5, top: k * 2.5, child: CardImage(Store.back, width: w, glow: k == 2 && mustDraw)),
+                for (int k = 0; k < 5; k++)
+                  Positioned(
+                    left: k * 1.6,
+                    top: (4 - k) * 1.6,
+                    child: AnimatedBuilder(
+                      animation: _glow,
+                      builder: (_, __) => Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(w * 0.07),
+                          boxShadow: k == 4 && (mustDraw || (myTurn && game.pendingDraw > 0))
+                              ? [BoxShadow(color: kGold.withValues(alpha: 0.4 + 0.5 * _glow.value), blurRadius: 22, spreadRadius: 2)]
+                              : const [],
+                        ),
+                        child: CardImage(Store.back, width: w),
+                      ),
+                    ),
+                  ),
               ]),
             ),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
-              child: Text(game.pendingDraw > 0 && myTurn ? 'PRENDRE +${game.pendingDraw}' : (game.hasDrawn && myTurn ? 'PASSER' : 'PIOCHE · ${game.drawPile.length}'),
-                  style: inter(11, bold: true, color: (mustDraw || game.pendingDraw > 0) && myTurn ? kGold : kCream)),
-            ),
-          ]),
-        ),
-        const SizedBox(width: 26),
-        // marché
-        Column(children: [
+          ),
+          const SizedBox(width: 34),
           SizedBox(
+            key: _marketKey,
             width: w * 1.25,
             height: w * 1.4 + 14,
             child: Stack(alignment: Alignment.center, children: [
-              if (under != null) Transform.rotate(angle: _rot(under.id), child: CardImage(under.asset, width: w)),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 380),
-                switchInCurve: Curves.easeOutBack,
-                transitionBuilder: (child, a) => ScaleTransition(scale: Tween(begin: 1.6, end: 1.0).animate(a), child: FadeTransition(opacity: a, child: child)),
-                child: Transform.rotate(key: ValueKey(top.id), angle: _rot(top.id), child: CardImage(top.asset, width: w)),
-              ),
+              if (pile.length >= 3) Transform.rotate(angle: _rot(pile[pile.length - 3].id), child: CardImage(pile[pile.length - 3].asset, width: w)),
+              if (under != null && !_hideTop) Transform.rotate(angle: _rot(under.id), child: CardImage(under.asset, width: w)),
+              if (shownTop != null) Transform.rotate(angle: _rot(shownTop.id), child: CardImage(shownTop.asset, width: w)),
             ]),
           ),
-          const SizedBox(height: 6),
-          Text('MARCHÉ', style: inter(10, color: kGold, bold: true, ls: 3)),
         ]),
       ]),
-      const SizedBox(height: 14),
-      Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 6, children: [
+    );
+    return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+      Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..setEntry(3, 2, 0.0012)
+          ..rotateX(0.52),
+        child: table,
+      ),
+      const SizedBox(height: 4),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Text('PIOCHE · ${game.drawPile.length}', style: inter(10, color: kCream, bold: true, ls: 2)),
+        const SizedBox(width: 40),
+        Text('MARCHÉ', style: inter(10, color: kGold, bold: true, ls: 3)),
+      ]),
+      const SizedBox(height: 10),
+      Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 6, children: [
         if (game.forcedSuit != null) _chip('Enseigne : ${suitName[game.forcedSuit]}', suitColor[game.forcedSuit]!),
         if (game.free) _chip('Zangbéto : tout est permis', const Color(0xFF8A5A1C)),
         if (game.pendingDraw > 0) _chip('Attaque : +${game.pendingDraw}', kRed),
-        _chip(game.dir == 1 ? 'Sens ↻' : 'Sens ↺', Colors.black54),
+        AnimatedRotation(
+          turns: _dirTurns,
+          duration: const Duration(milliseconds: 600),
+          curve: Curves.easeOutBack,
+          child: Container(
+            padding: const EdgeInsets.all(5),
+            decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+            child: Icon(game.dir == 1 ? Icons.rotate_right : Icons.rotate_left, color: kGold, size: 18),
+          ),
+        ),
       ]),
       const SizedBox(height: 10),
       AnimatedSwitcher(
@@ -385,7 +758,9 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
           ),
           child: Text(
             myTurn
-                ? (game.message.isNotEmpty && !game.message.startsWith('Tu pioches') ? '${game.message}  ·  À toi !' : (mustDraw ? 'Aucune carte possible : pioche' : 'C\'est ton tour'))
+                ? (game.pendingDraw > 0
+                    ? 'Attaque +${game.pendingDraw} : contre-attaque ou pioche'
+                    : (mustDraw ? (game.hasDrawn ? 'Rien à jouer : passe ton tour' : 'Aucune carte possible : touche la pioche') : 'C\'est ton tour'))
                 : (game.message.isNotEmpty ? game.message : '${game.cur.name} réfléchit…'),
             textAlign: TextAlign.center,
             style: inter(13, bold: true, color: myTurn ? const Color(0xFF2A1606) : kCream),
@@ -422,18 +797,22 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
               ),
             ),
           ),
-        GestureDetector(
-          onTap: canCall ? () => game.callDanxome(h) : null,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(colors: canCall ? [const Color(0xFFE0473A), const Color(0xFF8E1F17)] : [Colors.black45, Colors.black45]),
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: canCall ? [const BoxShadow(color: Color(0x99E0473A), blurRadius: 18)] : const [],
-              border: Border.all(color: canCall ? Colors.white30 : Colors.white10),
+        AnimatedBuilder(
+          animation: _glow,
+          builder: (_, child) => Transform.scale(scale: canCall ? 1 + 0.06 * _glow.value : 1, child: child),
+          child: GestureDetector(
+            onTap: canCall ? () => game.callDanxome(h) : null,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(colors: canCall ? [const Color(0xFFE0473A), const Color(0xFF8E1F17)] : [Colors.black45, Colors.black45]),
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: canCall ? [const BoxShadow(color: Color(0x99E0473A), blurRadius: 18)] : const [],
+                border: Border.all(color: canCall ? Colors.white30 : Colors.white10),
+              ),
+              child: Text('DANXOMÈ !', style: inter(13, bold: true, color: canCall ? Colors.white : Colors.white38)),
             ),
-            child: Text('DANXOMÈ !', style: inter(13, bold: true, color: canCall ? Colors.white : Colors.white38)),
           ),
         ),
       ]),
@@ -453,37 +832,51 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     final total = step * (n - 1) + cardW;
     final left0 = (width - total) / 2;
     final myTurn = _myTurn;
-    return SizedBox(
-      height: cardW * 1.4 + 30,
-      width: width,
-      child: Stack(clipBehavior: Clip.none, children: [
-        for (int i = 0; i < n; i++)
-          () {
-            final c = cards[i];
-            final ok = myTurn && game.canPlay(c);
-            final mid = (n - 1) / 2;
-            final ang = n <= 1 ? 0.0 : (i - mid) * min(0.06, 0.5 / n);
-            final dy = ((i - mid).abs() * (n > 1 ? 18 / n : 0)) - (ok ? 22 : 0) + 22;
-            return AnimatedPositioned(
-              key: ValueKey(c.id),
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutCubic,
-              left: left0 + i * step,
-              top: dy,
-              child: GestureDetector(
-                onTap: () => _tapCard(c),
-                child: Transform.rotate(
-                  angle: ang,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 200),
-                    opacity: myTurn && !ok ? 0.55 : 1,
-                    child: CardImage(c.asset, width: cardW, glow: ok),
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 300),
+      opacity: _handHidden ? 0 : 1,
+      child: Transform(
+        alignment: Alignment.bottomCenter,
+        transform: Matrix4.identity()
+          ..setEntry(3, 2, 0.0011)
+          ..rotateX(-0.22),
+        child: SizedBox(
+          key: _handKey,
+          height: cardW * 1.4 + 34,
+          width: width,
+          child: Stack(clipBehavior: Clip.none, children: [
+            for (int i = 0; i < n; i++)
+              () {
+                final c = cards[i];
+                final ok = myTurn && game.canPlay(c);
+                final mid = (n - 1) / 2;
+                final ang = n <= 1 ? 0.0 : (i - mid) * min(0.07, 0.55 / n);
+                final dy = ((i - mid).abs() * (n > 1 ? 20 / n : 0)) - (ok ? 24 : 0) + 24;
+                return AnimatedPositioned(
+                  key: ValueKey(c.id),
+                  duration: const Duration(milliseconds: 320),
+                  curve: Curves.easeOutBack,
+                  left: left0 + i * step,
+                  top: dy,
+                  child: GestureDetector(
+                    onTap: () => _tapCard(c),
+                    child: Transform.rotate(
+                      angle: ang,
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 200),
+                        opacity: myTurn && !ok ? 0.55 : 1,
+                        child: Stack(children: [
+                          CardImage(c.asset, width: cardW, glow: ok),
+                          if (ok) Positioned.fill(child: Sheen(anim: _sheen, radius: cardW * 0.07)),
+                        ]),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            );
-          }(),
-      ]),
+                );
+              }(),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -492,14 +885,18 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
           animation: _bigAnim,
           builder: (_, __) {
             final t = _bigAnim.value;
-            if (_bigText == null || t == 0 || t == 1) return const SizedBox();
+            if (_bigText == null || _bigText!.isEmpty || t == 0 || t == 1) return const SizedBox();
             final scale = t < 0.25 ? 0.4 + (t / 0.25) * 0.8 : 1.2 - (t - 0.25) * 0.2;
             final op = t < 0.7 ? 1.0 : (1 - (t - 0.7) / 0.3);
             return Center(
               child: Opacity(
                 opacity: op.clamp(0.0, 1.0),
-                child: Transform.scale(
-                  scale: scale,
+                child: Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.identity()
+                    ..setEntry(3, 2, 0.002)
+                    ..rotateX((1 - min(1.0, t * 4)) * 0.9)
+                    ..scale(scale),
                   child: Text(
                     _bigText!,
                     style: cinzel(_bigText!.length <= 3 ? 110 : 44, color: Colors.white).copyWith(
@@ -518,7 +915,9 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     final winner = game.players[w];
     final order = [for (int i = 0; i < game.players.length; i++) i]..sort((a, b) => game.players[a].score - game.players[b].score);
     String title;
-    if (game.gameOver) {
+    if (widget.tutorial) {
+      title = winner.human ? 'Bravo, tu as gagné ta première manche !' : 'Afi gagne cette fois… mais tu connais maintenant les règles !';
+    } else if (game.gameOver) {
       final alive = game.activeIdx;
       final champ = alive.isNotEmpty ? game.players[alive.first] : winner;
       title = champ.human ? 'Tu es sacré Roi du Danxomè !' : '${champ.name} est sacré${champ.name == 'Afi' || champ.name == 'Sènami' ? 'e' : ''} Roi du Danxomè';
@@ -526,10 +925,26 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     } else {
       title = winner.human ? 'Tu gagnes la manche !' : '${winner.name} gagne la manche';
     }
-    return Container(
-      color: Colors.black.withValues(alpha: 0.72),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(22),
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 650),
+      curve: Curves.easeOutBack,
+      builder: (_, t, child) => Container(
+        color: Colors.black.withValues(alpha: 0.72 * t.clamp(0.0, 1.0)),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(22),
+        child: Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, 0.0015)
+              ..rotateX((1 - t) * 0.8)
+              ..scale(0.85 + 0.15 * t),
+            child: child,
+          ),
+        ),
+      ),
       child: GlassBox(
         fill: const Color(0xF21E130C),
         border: kGold,
@@ -563,7 +978,9 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
               ]),
             ),
           const SizedBox(height: 10),
-          if (widget.online != null && !game.gameOver)
+          if (widget.tutorial)
+            GoldButton('TERMINER LE TUTORIEL', height: 54, fontSize: 16, onTap: () => Navigator.pop(context))
+          else if (widget.online != null && !game.gameOver)
             Padding(
               padding: const EdgeInsets.all(8),
               child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -575,10 +992,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
           else if (widget.online != null)
             GoldButton('RETOUR AU MENU', height: 54, fontSize: 16, onTap: () => Navigator.pop(context))
           else if (!game.gameOver)
-            GoldButton('MANCHE SUIVANTE', height: 54, fontSize: 16, onTap: () {
-              _awarded = false;
-              game.newRound();
-            })
+            GoldButton('MANCHE SUIVANTE', height: 54, fontSize: 16, onTap: () => game.newRound())
           else ...[
             GoldButton('REJOUER', height: 54, fontSize: 16, onTap: () {
               Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => TableScreen(opponents: widget.opponents, level: widget.level)));
@@ -592,6 +1006,12 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   }
 }
 
-class HapticFeedbackLite {
-  static void light() {}
-}
+const powersList = <(String, String, String)>[
+  ('assets/cards/cau_1.webp', '1 · La Récolte', 'Le joueur suivant pioche 2 cartes (cumulable).'),
+  ('assets/cards/tam_7.webp', '7 · Le Tam-tam', 'Le sens du jeu change. À 2 joueurs : tu rejoues.'),
+  ('assets/cards/rec_10.webp', '10 · La Pirogue', 'Le joueur suivant passe son tour.'),
+  ('assets/cards/cau_11.webp', 'Agojie · Attaque', 'Le suivant pioche 3 cartes, sauf s\'il répond par un 1 ou une Agojie : les attaques se cumulent.'),
+  ('assets/cards/rec_12.webp', 'Reine-mère (Kpojito)', 'Se pose sur n\'importe quelle carte. Tu choisis l\'enseigne suivante.'),
+  ('assets/cards/cal_13.webp', 'Roi', 'Tu rejoues immédiatement. En dernière carte, tu gagnes.'),
+  ('assets/cards/z1.webp', 'Zangbéto (joker)', 'Se pose sur tout et annule toute attaque. Ensuite, tout est permis.'),
+];

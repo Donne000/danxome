@@ -8,3 +8,8 @@ Application mobile (Flutter) du jeu de cartes **Danxomè** : 54 cartes, 4 enseig
 L'APK est compilé automatiquement par GitHub Actions à chaque mise à jour : voir l'onglet **Releases**.
 
 Design : Johmion Zannou.
+
+## v1.2
+- Table en perspective 3D, cartes qui volent et se retournent, distribution animée
+- Effets : étincelles (attaques), fumée (Zangbéto), halo doré (Roi), confettis (victoire), tremblement d'écran
+- « Comment jouer » : 6 pages illustrées + tutoriel guidé avec conseils
