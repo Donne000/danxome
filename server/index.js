@@ -1,0 +1,245 @@
+// Danxomè — serveur de jeu en ligne (salons, partie rapide, règles officielles côté serveur)
+const http = require('http');
+const { WebSocketServer } = require('ws');
+
+const PORT = process.env.PORT || 8080;
+const SUITS = ['cau', 'rec', 'tam', 'cal'];
+const SUIT_NAME = { cau: 'Cauris', rec: 'Récade', tam: 'Tambour', cal: 'Calebasse' };
+const BOT_NAMES = ['Afi', 'Codjo', 'Sènami', 'Kossi', 'Ayaba', 'Dossou'];
+
+const rooms = new Map(); // code -> room
+let quickRoom = null;
+
+function makeCode() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let c;
+  do { c = 'DX' + Array.from({ length: 4 }, () => A[Math.floor(Math.random() * A.length)]).join(''); } while (rooms.has(c));
+  return c;
+}
+function deck() {
+  const d = []; let id = 0;
+  for (const s of SUITS) for (let v = 1; v <= 13; v++) d.push({ id: id++, s, v });
+  d.push({ id: id++, s: 'z', v: 0, z: 1 }); d.push({ id: id++, s: 'z', v: 0, z: 2 });
+  for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
+  return d;
+}
+const pts = c => (c.v === 0 ? 25 : c.v >= 11 ? 15 : c.v);
+
+class Room {
+  constructor(code, isPublic) {
+    this.code = code; this.isPublic = isPublic;
+    this.players = []; // {id,name,ws,bot,hand,score,out,called,color}
+    this.started = false; this.hostId = null;
+    this.created = Date.now();
+    this.g = null; this.timers = [];
+  }
+  get active() { return this.players.map((p, i) => i).filter(i => !this.players[i].out); }
+  add(p) { if (this.players.length >= 6 || this.started) return false; this.players.push(p); if (!this.hostId && !p.bot) this.hostId = p.id; return true; }
+  send(p, msg) { if (p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(msg)); }
+  broadcastLobby() {
+    for (const p of this.players) this.send(p, { t: 'lobby', code: this.code, public: this.isPublic, host: this.hostId, you: p.id,
+      players: this.players.map(q => ({ id: q.id, name: q.name, bot: !!q.bot })) });
+  }
+  start() {
+    if (this.started || this.players.length < 2) return;
+    this.started = true; this.round = 0;
+    this.newRound();
+  }
+  newRound() {
+    this.round++;
+    const g = this.g = { draw: deck(), pile: [], cur: 0, dir: 1, forced: null, free: false, pending: 0, replay: false, hasDrawn: false,
+      over: false, gameOver: false, winner: null, msg: '', ev: 'none', tick: (this.g ? this.g.tick : 0) + 1, gain: 0, roundPts: {} };
+    for (const p of this.players) { p.hand = []; p.called = false; }
+    for (let k = 0; k < 6; k++) for (const i of this.active) this.players[i].hand.push(g.draw.pop());
+    for (let guard = 0; guard < 60; guard++) {
+      const c = g.draw.pop();
+      if (c.v >= 2 && c.v <= 9 && c.v !== 7) { g.pile.push(c); break; }
+      g.draw.unshift(c);
+    }
+    if (!g.pile.length) g.pile.push(g.draw.pop());
+    const act = this.active; g.cur = act[(this.round - 1) % act.length];
+    g.msg = `${this.players[g.cur].name} commence.`;
+    this.sync();
+  }
+  top() { return this.g.pile[this.g.pile.length - 1]; }
+  canPlay(c) {
+    const g = this.g;
+    if (g.pending > 0) return c.v === 1 || c.v === 11 || c.v === 0;
+    if (c.v === 0 || c.v === 12) return true;
+    if (g.free) return true;
+    if (g.forced) return c.s === g.forced;
+    const t = this.top(); return c.s === t.s || c.v === t.v;
+  }
+  next(from, steps = 1) {
+    let i = from; const n = this.players.length;
+    for (let s = 0; s < steps; s++) { do { i = (i + this.g.dir + n) % n; } while (this.players[i].out); }
+    return i;
+  }
+  refill() {
+    const g = this.g; if (g.draw.length || g.pile.length <= 1) return;
+    const t = g.pile.pop(); g.draw = g.pile; g.pile = [t];
+    for (let i = g.draw.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [g.draw[i], g.draw[j]] = [g.draw[j], g.draw[i]]; }
+  }
+  give(p, n) { for (let k = 0; k < n; k++) { this.refill(); if (!this.g.draw.length) break; p.hand.push(this.g.draw.pop()); } if (p.hand.length > 1) p.called = false; }
+  advance(steps = 1) { this.g.hasDrawn = false; this.g.replay = false; this.g.cur = this.next(this.g.cur, steps); }
+  emit(ev, msg) { this.g.ev = ev; this.g.msg = msg; this.g.tick++; }
+  play(pi, cardId, chosen) {
+    const g = this.g; if (g.over || g.cur !== pi) return;
+    const p = this.players[pi]; const c = p.hand.find(h => h.id === cardId);
+    if (!c || !this.canPlay(c)) return;
+    p.hand = p.hand.filter(h => h !== c); g.pile.push(c); g.free = false; g.forced = null;
+    if (!p.hand.length) return this.endRound(pi);
+    if (c.v === 0) { const was = g.pending > 0; g.pending = 0; g.free = true; this.emit('zangbeto', was ? 'Zangbéto ! L\'attaque est annulée.' : 'Zangbéto garde la nuit : tout est permis.'); this.advance(); }
+    else if (c.v === 1) { g.pending += 2; this.emit('attack', `La Récolte ! Pioche +${g.pending}`); this.advance(); }
+    else if (c.v === 11) { g.pending += 3; this.emit('attack', `Attaque de l'Agojie ! +${g.pending}`); this.advance(); }
+    else if (c.v === 7) {
+      if (this.active.length === 2) { g.replay = true; g.hasDrawn = false; this.emit('replay', `${p.name} rejoue (Tam-tam).`); }
+      else { g.dir = -g.dir; this.emit('reverse', 'Le Tam-tam ! Le sens change.'); this.advance(); }
+    }
+    else if (c.v === 10) { const sk = this.players[this.next(pi)]; this.emit('skip', `La Pirogue : ${sk.name} passe son tour.`); this.advance(2); }
+    else if (c.v === 12) { g.forced = SUITS.includes(chosen) ? chosen : this.bestSuit(p); this.emit('queen', `Reine-mère : enseigne ${SUIT_NAME[g.forced]}.`); this.advance(); }
+    else if (c.v === 13) { g.replay = true; g.hasDrawn = false; this.emit('replay', `Le Roi ! ${p.name} rejoue.`); }
+    else { this.emit('play', ''); this.advance(); }
+    if (p.hand.length === 1 && !p.called) {
+      if (p.bot) { if (Math.random() < 0.9) { p.called = true; this.emit('danxome', `${p.name} crie « Danxomè ! »`); } }
+      else { const t = setTimeout(() => { if (p.hand.length === 1 && !p.called && !this.g.over) { this.give(p, 2); this.emit('penalty', `${p.name} a oublié de crier Danxomè : +2 cartes !`); this.sync(); } }, 2800); this.timers.push(t); }
+    }
+    this.sync();
+  }
+  drawAct(pi) {
+    const g = this.g; if (g.over || g.cur !== pi) return; const p = this.players[pi];
+    if (g.pending > 0) { const n = g.pending; this.give(p, n); g.pending = 0; this.emit('draw', `${p.name} pioche ${n} cartes.`); this.advance(); return this.sync(); }
+    if (g.hasDrawn) return this.pass(pi);
+    this.give(p, 1); g.hasDrawn = true; this.emit('draw', `${p.name} pioche.`);
+    if (!p.hand.some(c => this.canPlay(c))) this.advance();
+    this.sync();
+  }
+  pass(pi) { const g = this.g; if (g.over || g.cur !== pi || !g.hasDrawn) return; this.emit('none', ''); this.advance(); this.sync(); }
+  call(pi) { const p = this.players[pi]; if (p.hand.length <= 2 && !p.called) { p.called = true; this.emit('danxome', `${p.name} crie « Danxomè ! »`); this.sync(); } }
+  bestSuit(p) { const c = {}; for (const h of p.hand) if (h.v) c[h.s] = (c[h.s] || 0) + 1; const e = Object.entries(c).sort((a, b) => b[1] - a[1]); return e.length ? e[0][0] : SUITS[Math.floor(Math.random() * 4)]; }
+  endRound(w) {
+    const g = this.g; g.over = true; g.winner = w; g.roundPts = {}; let gain = 0;
+    for (const i of this.active) { const p = this.players[i]; const s = p.hand.reduce((a, c) => a + pts(c), 0); g.roundPts[i] = s; p.score += s; if (i !== w) gain += s; }
+    g.gain = gain;
+    for (const i of this.active) if (this.players[i].score >= 100) this.players[i].out = true;
+    if (this.active.length <= 1 || this.players.every(p => p.bot || p.out)) g.gameOver = true;
+    this.emit('win', `${this.players[w].name} gagne la manche.`);
+    this.sync();
+    if (!g.gameOver) { const t = setTimeout(() => { if (this.g === g) this.newRound(); }, 9000); this.timers.push(t); }
+  }
+  botTurn() {
+    const g = this.g; if (!g || g.over) return; const p = this.players[g.cur]; if (!p.bot) return;
+    const legal = p.hand.filter(c => this.canPlay(c));
+    if (!legal.length) return this.drawAct(g.cur);
+    const nxt = this.players[this.next(g.cur)];
+    const score = c => {
+      let s = pts(c); if (c.v === 1 || c.v === 11) s += nxt.hand.length <= 2 ? 40 : 12;
+      if (c.v === 10) s += nxt.hand.length <= 2 ? 30 : 6; if (c.v === 13) s += legal.length > 1 ? 18 : -5;
+      if (c.v === 0) s -= g.pending > 0 ? -50 : 30; s += p.hand.filter(h => h.s === c.s).length * 1.5 + Math.random() * 5; return s;
+    };
+    const c = legal.reduce((a, b) => (score(a) >= score(b) ? a : b));
+    this.play(g.cur, c.id, c.v === 12 ? this.bestSuit({ hand: p.hand.filter(h => h !== c) }) : null);
+  }
+  sync() {
+    const g = this.g; if (!g) return;
+    for (let i = 0; i < this.players.length; i++) {
+      const me = this.players[i]; if (me.bot) continue;
+      this.send(me, { t: 'state', you: i, round: this.round, code: this.code,
+        players: this.players.map(p => ({ name: p.name, n: p.hand.length, score: p.score, out: p.out, called: p.called, bot: !!p.bot })),
+        hand: me.hand, top: this.top(), under: g.pile.length > 1 ? g.pile[g.pile.length - 2] : null, drawN: g.draw.length,
+        cur: g.cur, dir: g.dir, forced: g.forced, free: g.free, pending: g.pending, replay: g.replay, hasDrawn: g.hasDrawn,
+        over: g.over, gameOver: g.gameOver, winner: g.winner, msg: g.msg, ev: g.ev, tick: g.tick, gain: g.gain, roundPts: g.roundPts,
+        playable: me.hand.filter(c => g.cur === i && this.canPlay(c)).map(c => c.id) });
+    }
+    const cp = this.players[g.cur];
+    if (!g.over && cp && cp.bot && !this.botTimer) { this.botTimer = setTimeout(() => { this.botTimer = null; this.botTurn(); }, (+process.env.BOT_DELAY || 900) + Math.random() * 700); this.timers.push(this.botTimer); }
+  }
+  leave(p) {
+    if (!this.started) {
+      this.players = this.players.filter(q => q !== p);
+      if (this.hostId === p.id) { const h = this.players.find(q => !q.bot); this.hostId = h ? h.id : null; }
+      if (!this.players.some(q => !q.bot)) return this.close();
+      return this.broadcastLobby();
+    }
+    // en cours de partie : un bot remplace le joueur
+    p.bot = true; p.ws = null; p.name = p.name + ' (IA)';
+    if (!this.players.some(q => !q.bot)) return this.close();
+    this.sync();
+  }
+  close() { this.timers.forEach(clearTimeout); rooms.delete(this.code); if (quickRoom === this) quickRoom = null; }
+}
+
+let nextId = 1;
+const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/j/')) {
+    const code = req.url.slice(3).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(`<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="background:#120C08;color:#F4EAD6;font-family:sans-serif;text-align:center;padding:40px">
+<h1 style="color:#E2B04A">DANXOMÈ</h1><p>Tu es invité dans le salon</p><h2 style="font-size:40px;letter-spacing:6px">${code}</h2>
+<p>Ouvre l'app Danxomè → <b>Amis</b> → <b>Rejoindre un salon</b> et entre ce code.</p>
+<p><a style="color:#E2B04A" href="https://github.com/Donne000/danxome/releases/latest">Télécharger l'app Danxomè</a></p></body>`);
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, game: 'Danxomè', rooms: rooms.size }));
+});
+const wss = new WebSocketServer({ server });
+
+wss.on('connection', ws => {
+  const me = { id: nextId++, name: 'Joueur', ws, bot: false, hand: [], score: 0, out: false, called: false };
+  let room = null;
+  const idx = () => (room ? room.players.indexOf(me) : -1);
+  ws.on('message', raw => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.name) me.name = String(m.name).slice(0, 16) || 'Joueur';
+    switch (m.t) {
+      case 'create': {
+        if (room) room.leave(me);
+        room = new Room(makeCode(), false); rooms.set(room.code, room); room.add(me); room.broadcastLobby(); break;
+      }
+      case 'join': {
+        const r = rooms.get(String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+        if (!r || r.started || r.players.length >= 6) { ws.send(JSON.stringify({ t: 'error', msg: 'Salon introuvable, complet ou déjà commencé.' })); break; }
+        if (room) room.leave(me);
+        room = r; r.add(me); r.broadcastLobby(); break;
+      }
+      case 'quick': {
+        if (room) room.leave(me);
+        if (!quickRoom || quickRoom.started || quickRoom.players.length >= 4) {
+          quickRoom = new Room(makeCode(), true); rooms.set(quickRoom.code, quickRoom);
+          const qr = quickRoom;
+          setTimeout(() => { // complète avec des IA si personne n'arrive
+            if (qr.started || !rooms.has(qr.code)) return;
+            let k = 0; while (qr.players.length < 3) qr.add({ id: nextId++, name: BOT_NAMES[k++ % 6], bot: true, hand: [], score: 0, out: false, called: false });
+            if (quickRoom === qr) quickRoom = null; qr.start();
+          }, 15000);
+        }
+        room = quickRoom; room.add(me); room.broadcastLobby();
+        if (room.players.length >= 4) { if (quickRoom === room) quickRoom = null; room.start(); }
+        break;
+      }
+      case 'bot': {
+        if (room && !room.started && room.hostId === me.id) {
+          const used = room.players.map(p => p.name);
+          const n = BOT_NAMES.find(b => !used.includes(b)) || 'IA';
+          room.add({ id: nextId++, name: n, bot: true, hand: [], score: 0, out: false, called: false }); room.broadcastLobby();
+        }
+        break;
+      }
+      case 'start': if (room && room.hostId === me.id) room.start(); break;
+      case 'play': if (room && room.g) room.play(idx(), m.id, m.suit); break;
+      case 'draw': if (room && room.g) room.drawAct(idx()); break;
+      case 'pass': if (room && room.g) room.pass(idx()); break;
+      case 'call': if (room && room.g) room.call(idx()); break;
+      case 'chat': if (room) for (const p of room.players) room.send(p, { t: 'chat', from: me.name, text: String(m.text || '').slice(0, 40) }); break;
+      case 'leave': if (room) { room.leave(me); room = null; } break;
+      case 'ping': ws.send('{"t":"pong"}'); break;
+    }
+  });
+  ws.on('close', () => { if (room) room.leave(me); });
+});
+
+setInterval(() => { // nettoyage des salons abandonnés
+  for (const r of rooms.values()) if (!r.started && Date.now() - r.created > 3600e3) r.close();
+}, 600e3);
+
+server.listen(PORT, () => console.log('Danxomè serveur sur le port ' + PORT));

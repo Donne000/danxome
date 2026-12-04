@@ -7,3 +7,4 @@ android/
 ios/
 *.iml
 .idea/
+node_modules/
