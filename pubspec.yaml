@@ -1,0 +1,50 @@
+name: danxome
+description: "Danxomè — le jeu de cartes du Bénin."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  video_player: ^2.9.2
+  audioplayers: ^6.1.0
+  shared_preferences: ^2.3.2
+
+dev_dependencies:
+  flutter_launcher_icons: ^0.14.1
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: false
+  image_path: "assets/icon/icon.png"
+  min_sdk_android: 21
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/cards/
+    - assets/img/
+    - assets/video/
+    - assets/sfx/
+  fonts:
+    - family: Cinzel
+      fonts:
+        - asset: assets/fonts/cz900.ttf
+          weight: 900
+        - asset: assets/fonts/cz700.ttf
+          weight: 700
+    - family: Playfair
+      fonts:
+        - asset: assets/fonts/pf700.ttf
+          weight: 700
+        - asset: assets/fonts/pf400i.ttf
+          style: italic
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/in500.ttf
+          weight: 500
+        - asset: assets/fonts/in700.ttf
+          weight: 700
