@@ -77,7 +77,7 @@ class _RoyalShopScreenState extends State<RoyalShopScreen> {
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               const Icon(Icons.phone_android, color: kGold, size: 16),
               const SizedBox(width: 6),
-              Text('Paiement MTN · Moov · Celtiis', style: inter(12, color: kGold, bold: true)),
+              Text(kPlayStore ? 'Bientôt disponible' : 'Paiement MTN · Moov · Celtiis', style: inter(12, color: kGold, bold: true)),
             ]),
             if (passDays > 0) ...[
               const SizedBox(height: 12),
@@ -91,7 +91,21 @@ class _RoyalShopScreenState extends State<RoyalShopScreen> {
               ),
             ],
             const SizedBox(height: 16),
-            for (final p in products) _item(p),
+            if (kPlayStore)
+              GlassBox(
+                border: kGold,
+                padding: const EdgeInsets.all(18),
+                child: Column(children: [
+                  const Icon(Icons.storefront, color: kGold, size: 40),
+                  const SizedBox(height: 10),
+                  Text('La boutique arrive bientôt sur cette version.', textAlign: TextAlign.center, style: inter(15, bold: true)),
+                  const SizedBox(height: 6),
+                  Text('En attendant, gagne des cauris en jouant, en ouvrant le coffre du jour et en conquérant les 12 règnes.',
+                      textAlign: TextAlign.center, style: inter(13, color: kMuted)),
+                ]),
+              )
+            else
+              for (final p in products) _item(p),
             const SizedBox(height: 10),
             Text('Les achats sont liés à ce téléphone. Les cauris ne s\'échangent pas contre de l\'argent.',
                 textAlign: TextAlign.center, style: inter(11, color: kMuted)),

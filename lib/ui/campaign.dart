@@ -5,6 +5,7 @@ import 'common.dart';
 import 'table.dart';
 import 'royal_shop.dart';
 import '../game/account.dart';
+import '../game/pay.dart' show kPlayStore;
 
 class CampaignScreen extends StatefulWidget {
   const CampaignScreen({super.key});
@@ -177,8 +178,8 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
                   _toast(r['error'] == 'Pas assez de cauris' ? 'Pas assez de cauris. Joue les niveaux ouverts ou ouvre le coffre du jour !' : r['error'].toString());
                 }
               }),
-              const SizedBox(height: 10),
-              GestureDetector(
+              if (!kPlayStore) const SizedBox(height: 10),
+              if (!kPlayStore) GestureDetector(
                 onTap: () {
                   Navigator.pop(ctx);
                   _shop();

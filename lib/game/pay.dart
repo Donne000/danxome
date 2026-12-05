@@ -4,6 +4,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'account.dart';
 import 'levels.dart';
 
+/// Version Play Store : pas de paiement Mobile Money (règles Google Play).
+const kPlayStore = bool.fromEnvironment('PLAY');
+
 const kApi = 'https://danxomejeu.alwaysdata.net';
 
 class Product {

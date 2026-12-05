@@ -3,6 +3,7 @@ import 'common.dart';
 import 'royal_shop.dart';
 import 'package:flutter/services.dart';
 import '../game/account.dart';
+import '../game/pay.dart' show kPlayStore;
 
 class ShopScreen extends StatefulWidget {
   const ShopScreen({super.key});
@@ -188,7 +189,7 @@ class _ShopScreenState extends State<ShopScreen> {
                       Text('Boutique royale', style: playfair(18)),
                       Text('Cauris, Pass Roi, Royaume complet', style: inter(12, color: const Color(0xFFE9C98A))),
                       const SizedBox(height: 6),
-                      Text('Paiement MTN · Moov · Celtiis', style: inter(11, color: kGold, bold: true)),
+                      Text(kPlayStore ? 'Bientôt disponible' : 'Paiement MTN · Moov · Celtiis', style: inter(11, color: kGold, bold: true)),
                     ]),
                   ),
                   const Icon(Icons.chevron_right, color: kCream),

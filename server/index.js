@@ -179,6 +179,30 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><body style="background:#120C08;color:#F4EAD6;font-family:sans-serif;text-align:center;padding:60px 20px"><h1 style="color:#E2B04A">Merci !</h1><p>Ton paiement est en cours de validation.<br>Retourne dans Danxomè : tes achats arrivent automatiquement.</p><p><a href="danxome://boutique" style="color:#E2B04A;font-weight:bold">Revenir au jeu</a></p></body>');
   }
+  if (req.url.startsWith('/confidentialite') || req.url.startsWith('/privacy')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(`<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Danxomè — Politique de confidentialité</title>
+<style>body{max-width:760px;margin:auto;padding:28px 20px;font-family:system-ui,sans-serif;line-height:1.6;color:#2a1a10;background:#fbf6ee}h1{color:#7A2E1D}h2{color:#7A2E1D;margin-top:28px;font-size:19px}</style>
+<h1>Politique de confidentialité — Danxomè</h1>
+<p>Dernière mise à jour : 5 décembre 2026. Éditeur : <b>DDSTORE</b> (Dieudonné ZANNOU), Bénin. Contact : dieudonnezannou05@gmail.com · WhatsApp +229 01 67 34 30 57.</p>
+<h2>1. Données collectées</h2>
+<ul><li><b>Profil de jeu</b> : pseudo, couleur d'avatar, numéro WhatsApp facultatif.</li>
+<li><b>Progression</b> : cauris, étoiles, niveaux débloqués, achats, nombre de parties.</li>
+<li><b>Achats</b> (version téléchargée hors Play Store) : numéro Mobile Money et opérateur, transmis à notre prestataire de paiement SasPay pour réaliser le paiement. Nous ne voyons ni ne stockons votre code secret.</li>
+<li><b>Données techniques</b> : adresse IP, utilisée uniquement pour la sécurité (limitation des abus) et non conservée durablement.</li></ul>
+<h2>2. Utilisation</h2>
+<p>Ces données servent uniquement à faire fonctionner le jeu : sauvegarder votre progression, jouer en ligne, livrer vos achats et protéger le jeu contre la triche et les abus. Aucune publicité ciblée, aucune revente de données.</p>
+<h2>3. Partage</h2>
+<p>Les données ne sont partagées qu'avec nos prestataires techniques : l'hébergeur alwaysdata (France) et, pour les paiements Mobile Money, SasPay. Votre pseudo est visible par les autres joueurs des parties en ligne.</p>
+<h2>4. Conservation et suppression</h2>
+<p>Votre compte est conservé tant que vous jouez. Vous pouvez demander la suppression de votre compte et de toutes vos données à tout moment en écrivant à dieudonnezannou05@gmail.com avec votre identifiant de joueur (visible dans Profil &amp; boutique). La suppression est faite sous 30 jours.</p>
+<h2>5. Sécurité</h2>
+<p>Les échanges sont chiffrés (HTTPS). Les accès au serveur sont protégés.</p>
+<h2>6. Enfants</h2>
+<p>Le jeu ne demande aucune donnée sensible et ne cible pas spécifiquement les enfants de moins de 13 ans.</p>
+<h2>7. Contact</h2>
+<p>Pour toute question : dieudonnezannou05@gmail.com.</p></html>`);
+  }
   if (req.url.startsWith('/telecharger')) {
     const all = req.url.includes('all');
     const url = 'https://github.com/Donne000/danxome/releases/latest/download/Danxome.apk';
