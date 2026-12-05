@@ -208,23 +208,42 @@ h1{color:#E2B04A;letter-spacing:8px;font-family:Georgia,serif;margin:0 0 6px}.su
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ ok: true, game: 'Danxomè', rooms: rooms.size }));
 });
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: 4096 });
+// ---- anti-abus ----
+const ipConns = new Map();
+const clientIp = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+const MAX_CONN_PER_IP = 10;
 
-wss.on('connection', ws => {
+wss.on('connection', (ws, req) => {
+  const ip = clientIp(req);
+  const nConn = (ipConns.get(ip) || 0) + 1;
+  if (nConn > MAX_CONN_PER_IP) { ws.close(1008, 'trop de connexions'); return; }
+  ipConns.set(ip, nConn);
+  let tokens = 40, last = Date.now(), badJoins = 0, joinBlockUntil = 0, lastCreate = 0;
   const me = { id: nextId++, name: 'Joueur', ws, bot: false, hand: [], score: 0, out: false, called: false };
   let room = null;
   const idx = () => (room ? room.players.indexOf(me) : -1);
   ws.on('message', raw => {
+    // limite de débit : 40 messages en rafale, 8 par seconde ensuite
+    const now = Date.now(); tokens = Math.min(40, tokens + (now - last) / 125); last = now;
+    if (tokens < 1) { if (tokens < -40) ws.close(1008, 'trop de messages'); tokens -= 1; return; }
+    tokens -= 1;
     let m; try { m = JSON.parse(raw); } catch { return; }
-    if (m.name) me.name = String(m.name).slice(0, 16) || 'Joueur';
+    if (!m || typeof m !== 'object') return;
+    if (m.name) me.name = String(m.name).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16) || 'Joueur';
     switch (m.t) {
       case 'create': {
+        if (now - lastCreate < 3000) break; lastCreate = now;
         if (room) room.leave(me);
         room = new Room(makeCode(), false); rooms.set(room.code, room); room.add(me); room.broadcastLobby(); break;
       }
       case 'join': {
-        const r = rooms.get(String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
-        if (!r || r.started || r.players.length >= 6) { ws.send(JSON.stringify({ t: 'error', msg: 'Salon introuvable, complet ou déjà commencé.' })); break; }
+        if (now < joinBlockUntil) { ws.send(JSON.stringify({ t: 'error', msg: 'Trop d\'essais. Réessaie dans une minute.' })); break; }
+        const r = rooms.get(String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10));
+        if (!r || r.started || r.players.length >= 6) {
+          if (++badJoins >= 8) { joinBlockUntil = now + 60000; badJoins = 0; }
+          ws.send(JSON.stringify({ t: 'error', msg: 'Salon introuvable, complet ou déjà commencé.' })); break;
+        }
         if (room) room.leave(me);
         room = r; r.add(me); r.broadcastLobby(); break;
       }
@@ -256,12 +275,15 @@ wss.on('connection', ws => {
       case 'draw': if (room && room.g) room.drawAct(idx()); break;
       case 'pass': if (room && room.g) room.pass(idx()); break;
       case 'call': if (room && room.g) room.call(idx()); break;
-      case 'chat': if (room) for (const p of room.players) room.send(p, { t: 'chat', from: me.name, text: String(m.text || '').slice(0, 40) }); break;
+      case 'chat': if (room) for (const p of room.players) room.send(p, { t: 'chat', from: me.name, text: String(m.text || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 40) }); break;
       case 'leave': if (room) { room.leave(me); room = null; } break;
       case 'ping': ws.send('{"t":"pong"}'); break;
     }
   });
-  ws.on('close', () => { if (room) room.leave(me); });
+  ws.on('close', () => {
+    if (room) room.leave(me);
+    const c = (ipConns.get(ip) || 1) - 1; if (c <= 0) ipConns.delete(ip); else ipConns.set(ip, c);
+  });
 });
 
 setInterval(() => { // nettoyage des salons abandonnés

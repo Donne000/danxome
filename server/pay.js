@@ -38,6 +38,16 @@ function status(s) {
   return 'PENDING';
 }
 
+// ---- limites anti-abus (mémoire) ----
+const hits = new Map();
+function limited(key, max, windowMs) {
+  const now = Date.now(); const arr = (hits.get(key) || []).filter(x => now - x < windowMs);
+  if (arr.length >= max) { hits.set(key, arr); return true; }
+  arr.push(now); hits.set(key, arr); return false;
+}
+setInterval(() => { const now = Date.now(); for (const [k, a] of hits) if (!a.some(x => now - x < 3600e3)) hits.delete(k); }, 600e3).unref();
+const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
 function readBody(req) {
   return new Promise((ok, ko) => {
     let b = '';
@@ -55,6 +65,7 @@ function send(res, code, obj) {
 async function init(req, res) {
   try {
     if (!/^sk_(test|live)_/.test(key())) return send(res, 503, { error: 'Paiement bientôt disponible.' });
+    if (limited('ip:' + ipOf(req), 15, 3600e3)) return send(res, 429, { error: 'Trop de tentatives. Réessaie dans une heure.' });
     const b = await readBody(req);
     const p = PRODUCTS[b.product];
     if (!p) return send(res, 400, { error: 'Produit inconnu' });
@@ -62,6 +73,8 @@ async function init(req, res) {
     if (digits.length === 10 && digits.startsWith('01')) digits = '229' + digits; // numéro béninois local
     const dial = Object.keys(DIAL).find(d => digits.startsWith(d));
     if (!dial) return send(res, 400, { error: 'Numéro Mobile Money invalide (ex. 01 XX XX XX XX)' });
+    if (digits.length > 15) return send(res, 400, { error: 'Numéro Mobile Money invalide' });
+    if (limited('tel:' + digits, 5, 3600e3)) return send(res, 429, { error: 'Trop de demandes pour ce numéro. Réessaie plus tard.' });
     const country = DIAL[dial];
     const op = String(b.operator || 'mtn').toLowerCase().replace(/[^a-z]/g, '');
     const player = String(b.player || 'DX').replace(/[^A-Za-z0-9]/g, '').slice(0, 20) || 'DX';
@@ -85,6 +98,7 @@ async function init(req, res) {
 
 async function check(req, res, url) {
   try {
+    if (limited('chk:' + ipOf(req), 200, 3600e3)) return send(res, 429, { error: 'Trop de vérifications' });
     const ref = String(url.searchParams.get('ref') || '').replace(/[^A-Za-z0-9_\-]/g, '');
     const order = String(url.searchParams.get('order') || '');
     const product = order.split('.')[0];

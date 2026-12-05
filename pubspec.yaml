@@ -1,7 +1,7 @@
 name: danxome
 description: "Danxomè — le jeu de cartes du Bénin."
 publish_to: 'none'
-version: 1.4.2+7
+version: 1.5.0+8
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
