@@ -180,7 +180,7 @@ const server = http.createServer((req, res) => {
   }
   if (req.url.startsWith('/telecharger')) {
     const all = req.url.includes('all');
-    const url = 'https://github.com/Donne000/danxome/releases/latest/download/' + (all ? 'Danxome.apk' : 'Danxome-arm64.apk');
+    const url = 'https://github.com/Donne000/danxome/releases/latest/download/Danxome.apk';
     fetch(url).then(r => {
       if (!r.ok || !r.body) { res.writeHead(502); return res.end('Téléchargement indisponible, réessaie.'); }
       const h = { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename="Danxome.apk"' };
@@ -203,8 +203,7 @@ h1{color:#E2B04A;letter-spacing:8px;font-family:Georgia,serif;margin:0 0 6px}.su
 <a class="btn gold" href="danxome://j/${code}">▶ Rejoindre la partie</a>
 <p>Tu n'as pas encore le jeu ?</p>
 <a class="btn ghost" href="/telecharger">⬇ Télécharger Danxomè</a>
-<p style="font-size:13px">Après l'installation, reviens sur ce lien et touche « Rejoindre la partie »,<br>ou ouvre l'app → <b>Amis</b> → <b>Rejoindre</b> → code <b>${code}</b>.</p>
-<p style="font-size:12px;margin-top:20px"><a href="/telecharger?all" style="color:#8a7d66">Le téléchargement ne s'installe pas ? Version universelle</a></p></body></html>`);
+<p style="font-size:13px">Après l'installation, reviens sur ce lien et touche « Rejoindre la partie »,<br>ou ouvre l'app → <b>Amis</b> → <b>Rejoindre</b> → code <b>${code}</b>.</p></body></html>`);
   }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ ok: true, game: 'Danxomè', rooms: rooms.size }));
