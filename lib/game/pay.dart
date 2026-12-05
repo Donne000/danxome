@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../ui/common.dart';
 import 'levels.dart';
 
-const kApi = 'https://danxome.onrender.com';
+const kApi = 'https://danxomejeu.alwaysdata.net';
 
 class Product {
   final String id, name, desc;

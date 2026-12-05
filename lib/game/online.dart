@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'model.dart';
 
-const kServer = 'wss://danxome.onrender.com';
-const kShareBase = 'https://danxome.onrender.com/j/';
+const kServer = 'wss://danxomejeu.alwaysdata.net';
+const kShareBase = 'https://danxomejeu.alwaysdata.net/j/';
 
 class Net {
   WebSocketChannel? _ch;

@@ -75,7 +75,7 @@ async function init(req, res) {
       description: `Danxomè — ${p.label}`,
       customer: { email: `${player.toLowerCase()}@joueurs.danxome.bj`, first_name: name, last_name: 'Danxomè', phone: '+' + digits },
       metadata: { danxome_order: order },
-      return_url: 'https://danxome.onrender.com/merci',
+      return_url: 'https://danxomejeu.alwaysdata.net/merci',
     }, order);
     send(res, 200, { order, ref: d.id, status: status(d.status), checkoutUrl: d.checkout_url || null, price: p.price });
   } catch (e) {
