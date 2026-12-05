@@ -4,6 +4,7 @@ import '../game/levels.dart';
 import 'common.dart';
 import 'table.dart';
 import 'royal_shop.dart';
+import '../game/account.dart';
 
 class CampaignScreen extends StatefulWidget {
   const CampaignScreen({super.key});
@@ -31,6 +32,13 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
   }
 
   Future<void> _load() async {
+    Account.refresh().then((_) {
+      if (mounted) _load2();
+    });
+    await _load2();
+  }
+
+  Future<void> _load2() async {
     final s = await Progress.stars();
     final o = <int>{};
     for (final l in levels) {
@@ -59,9 +67,13 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
   }
 
   Future<void> _openChest() async {
-    final gain = (40 + Random().nextInt(61)) * (await Progress.passActive() ? 2 : 1);
-    await Progress.openChest();
-    await Store.addCauris(gain);
+    final r = await Account.act('chest');
+    if (r['error'] != null) {
+      _toast(r['error'].toString());
+      _load();
+      return;
+    }
+    final gain = (r['gain'] as num?)?.toInt() ?? 0;
     Sfx.play('win');
     if (!mounted) return;
     await showDialog(
@@ -83,11 +95,12 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
   }
 
   Future<void> _refill() async {
-    if (await Store.spend(50)) {
+    final r = await Account.act('refill');
+    if (r['error'] == null) {
       await Progress.refill();
       Sfx.play('turn');
     } else {
-      _toast('Pas assez de cauris (50 nécessaires).');
+      _toast(r['error'].toString());
     }
     _load();
   }
@@ -154,14 +167,14 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
               Text('Gagne le niveau ${l.n - 1} pour l\'ouvrir gratuitement,\nou débloque-le tout de suite.', textAlign: TextAlign.center, style: inter(13, color: kMuted)),
               const SizedBox(height: 12),
               GoldButton('DÉBLOQUER  ·  ${l.unlockPrice} cauris', height: 52, fontSize: 16, onTap: () async {
-                if (await Store.spend(l.unlockPrice)) {
-                  await Progress.unlock(l.n);
+                final r = await Account.act('unlock', {'level': l.n});
+                if (r['error'] == null) {
                   Sfx.play('win');
                   if (ctx.mounted) Navigator.pop(ctx);
                   await _load();
                 } else {
                   if (ctx.mounted) Navigator.pop(ctx);
-                  _toast('Pas assez de cauris. Joue les niveaux ouverts ou ouvre le coffre du jour !');
+                  _toast(r['error'] == 'Pas assez de cauris' ? 'Pas assez de cauris. Joue les niveaux ouverts ou ouvre le coffre du jour !' : r['error'].toString());
                 }
               }),
               const SizedBox(height: 10),

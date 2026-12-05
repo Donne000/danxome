@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'common.dart';
+import '../game/account.dart';
 
 /// Inscription rapide : pseudo + couleur d'avatar (+ WhatsApp facultatif).
 class SignupScreen extends StatefulWidget {
@@ -15,6 +16,41 @@ class _SignupScreenState extends State<SignupScreen> {
   static const _colors = [0xFF7A2E1D, 0xFF1F5C45, 0xFF2F4E86, 0xFF8A5A1C, 0xFF5B2A6E, 0xFF9E2B25];
   int _color = _colors.first;
   String? _err;
+  bool _busy = false;
+
+  Future<void> _recover() async {
+    final ctrl = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: const Color(0xFF1E130C),
+        title: Text('Récupérer mon compte', style: playfair(20)),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('Entre ton code de récupération (affiché dans Profil & boutique de ton ancien téléphone).', style: inter(13, color: kMuted)),
+          const SizedBox(height: 12),
+          TextField(controller: ctrl, style: inter(18, bold: true), textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(hintText: 'XXXX-XXXX-XXXX')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text('Annuler', style: inter(14))),
+          TextButton(onPressed: () => Navigator.pop(context, ctrl.text.trim()), child: Text('Récupérer', style: inter(14, color: kGold, bold: true))),
+        ],
+      ),
+    );
+    if (code == null || code.isEmpty) return;
+    setState(() => _busy = true);
+    final err = await Account.recover(code);
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _busy = false;
+        _err = err;
+      });
+      return;
+    }
+    await Store.loadBack();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => widget.next));
+  }
 
   Future<void> _go() async {
     final n = _name.text.trim();
@@ -22,8 +58,20 @@ class _SignupScreenState extends State<SignupScreen> {
       setState(() => _err = 'Choisis un pseudo (2 lettres minimum).');
       return;
     }
-    await Store.register(n.length > 16 ? n.substring(0, 16) : n, _color, _phone.text.trim());
-    await Store.addCauris(100); // cadeau de bienvenue
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    final err = await Account.register(n.length > 16 ? n.substring(0, 16) : n, _color, _phone.text.trim());
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _busy = false;
+        _err = err;
+      });
+      return;
+    }
+    await Store.loadBack();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => widget.next));
   }
@@ -94,7 +142,11 @@ class _SignupScreenState extends State<SignupScreen> {
                 Text(_err!, style: inter(13, color: kRed, bold: true)),
               ],
               const SizedBox(height: 26),
-              GoldButton('COMMENCER', height: 56, fontSize: 18, onTap: _go),
+              _busy
+                  ? const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(color: kGold))
+                  : GoldButton('COMMENCER', height: 56, fontSize: 18, onTap: _go),
+              const SizedBox(height: 8),
+              TextButton(onPressed: _busy ? null : _recover, child: Text('J\'ai déjà un compte', style: inter(14, color: kGold, bold: true))),
               const SizedBox(height: 14),
               Text('🎁 100 cauris offerts à l\'inscription', style: inter(13, color: kGold)),
             ]),

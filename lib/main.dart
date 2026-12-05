@@ -11,6 +11,7 @@ import 'ui/signup.dart';
 import 'ui/campaign.dart';
 import 'ui/royal_shop.dart';
 import 'game/pay.dart';
+import 'game/account.dart';
 import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -163,6 +164,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     Pay.resume().then((d) {
       if (d.isNotEmpty && mounted) _load();
     });
+    await Account.refresh();
     final c = await Store.cauris();
     final n = await Store.name();
     final a = await Store.avatarColor();

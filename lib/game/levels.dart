@@ -1,4 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'account.dart';
 
 /// Un niveau du parcours « Les 12 règnes du Danxomè ».
 class LevelDef {
@@ -73,44 +74,18 @@ class Progress {
   static const maxLives = 5;
   static const regenMinutes = 20;
 
-  static Future<bool> passActive() async =>
-      ((await SharedPreferences.getInstance()).getInt('pass_until') ?? 0) > DateTime.now().millisecondsSinceEpoch;
-
+  static Future<bool> passActive() async => Account.passActive;
   static Future<Map<int, int>> stars() async {
-    final sp = await SharedPreferences.getInstance();
-    final m = <int, int>{};
-    for (final l in levels) {
-      m[l.n] = sp.getInt('stars_${l.n}') ?? 0;
-    }
-    return m;
+    final st = Account.stars;
+    return {for (final l in levels) l.n: st[l.n] ?? 0};
   }
 
   static Future<int> totalStars() async => (await stars()).values.fold<int>(0, (a, b) => a + b);
 
-  static Future<Set<int>> bought() async =>
-      ((await SharedPreferences.getInstance()).getStringList('lvl_bought') ?? []).map(int.parse).toSet();
-
   static Future<bool> isOpen(int n) async {
-    if (n <= 3) return true;
-    if (await passActive()) return true;
-    final s = await stars();
-    if ((s[n - 1] ?? 0) > 0) return true;
-    return (await bought()).contains(n);
-  }
-
-  /// Enregistre un résultat ; renvoie true si c'est la première victoire.
-  static Future<bool> saveStars(int n, int st) async {
-    final sp = await SharedPreferences.getInstance();
-    final old = sp.getInt('stars_$n') ?? 0;
-    if (st > old) await sp.setInt('stars_$n', st);
-    return old == 0 && st > 0;
-  }
-
-  static Future<void> unlock(int n) async {
-    final sp = await SharedPreferences.getInstance();
-    final b = sp.getStringList('lvl_bought') ?? [];
-    if (!b.contains('$n')) b.add('$n');
-    await sp.setStringList('lvl_bought', b);
+    if (n <= 3 || Account.passActive) return true;
+    if ((Account.stars[n - 1] ?? 0) > 0) return true;
+    return Account.bought.contains(n);
   }
 
   /// Vies actuelles (avec régénération dans le temps).
@@ -154,17 +129,5 @@ class Progress {
     await sp.setInt('lives_t', DateTime.now().millisecondsSinceEpoch);
   }
 
-  // coffre du jour
-  static Future<bool> chestReady() async {
-    final sp = await SharedPreferences.getInstance();
-    final d = sp.getString('chest_day');
-    return d != _today();
-  }
-
-  static Future<void> openChest() async => (await SharedPreferences.getInstance()).setString('chest_day', _today());
-
-  static String _today() {
-    final n = DateTime.now();
-    return '${n.year}-${n.month}-${n.day}';
-  }
+  static Future<bool> chestReady() async => Account.chestReady;
 }

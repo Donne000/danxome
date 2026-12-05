@@ -172,6 +172,7 @@ class Room {
 let nextId = 1;
 const pay = require('./pay');
 const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/api/')) return require('./accounts').handle(req, res, new URL(req.url, 'http://x'));
   if (req.method === 'POST' && req.url.startsWith('/pay/init')) return pay.init(req, res);
   if (req.url.startsWith('/pay/check')) return pay.check(req, res, new URL(req.url, 'http://x'));
   if (req.url.startsWith('/merci')) {

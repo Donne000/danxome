@@ -1,5 +1,6 @@
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import '../game/account.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const kGold = Color(0xFFE2B04A);
@@ -36,59 +37,30 @@ class Sfx {
 }
 
 class Store {
-  static Future<int> cauris() async => (await SharedPreferences.getInstance()).getInt('cauris') ?? 500;
-  static Future<void> addCauris(int n) async {
-    final sp = await SharedPreferences.getInstance();
-    await sp.setInt('cauris', (sp.getInt('cauris') ?? 500) + n);
+  // Les valeurs viennent du compte serveur (Account) ; le téléphone n'en garde qu'une copie.
+  static Future<int> cauris() async => Account.cauris;
+  static Future<bool> registered() async {
+    await Account.load();
+    return Account.hasAccount;
   }
-  static Future<bool> spend(int n) async {
-    final sp = await SharedPreferences.getInstance();
-    final c = sp.getInt('cauris') ?? 500;
-    if (c < n) return false;
-    await sp.setInt('cauris', c - n);
-    return true;
-  }
-  static Future<bool> registered() async => (await SharedPreferences.getInstance()).getBool('registered') ?? false;
   static Future<int> avatarColor() async => (await SharedPreferences.getInstance()).getInt('avatar') ?? 0xFF7A2E1D;
-  static Future<void> register(String name, int color, String phone) async {
-    final sp = await SharedPreferences.getInstance();
-    await sp.setString('name', name);
-    await sp.setInt('avatar', color);
-    await sp.setString('phone', phone);
-    await sp.setBool('registered', true);
-    if (!sp.containsKey('player_id')) {
-      await sp.setString('player_id', 'DX${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}');
-    }
-  }
-  static Future<String> name() async => (await SharedPreferences.getInstance()).getString('name') ?? 'Joueur';
-  static Future<void> setName(String n) async => (await SharedPreferences.getInstance()).setString('name', n);
+  static Future<String> name() async => Account.profile['name']?.toString() ?? (await SharedPreferences.getInstance()).getString('name') ?? 'Joueur';
+  static Future<String?> setName(String n) async => (await Account.act('name', {'name': n}))['error']?.toString();
   static String back = 'assets/cards/dos.webp';
-  static Future<void> loadBack() async => back = (await SharedPreferences.getInstance()).getString('back') ?? 'assets/cards/dos.webp';
-  static Future<void> setBack(String a) async {
-    back = a;
-    await (await SharedPreferences.getInstance()).setString('back', a);
+  static Future<void> loadBack() async {
+    await Account.load();
+    back = Account.profile['back']?.toString() ?? (await SharedPreferences.getInstance()).getString('back') ?? 'assets/cards/dos.webp';
   }
-  static Future<List<String>> owned() async => (await SharedPreferences.getInstance()).getStringList('owned') ?? ['assets/cards/dos.webp'];
-  static Future<bool> buy(String asset, int price) async {
-    final sp = await SharedPreferences.getInstance();
-    final c = sp.getInt('cauris') ?? 500;
-    if (c < price) return false;
-    await sp.setInt('cauris', c - price);
-    final o = sp.getStringList('owned') ?? ['assets/cards/dos.webp'];
-    if (!o.contains(asset)) o.add(asset);
-    await sp.setStringList('owned', o);
-    return true;
+  static Future<List<String>> owned() async => Account.owned;
+  /// Achète (si besoin) puis équipe un dos de cartes. Renvoie un message d'erreur ou null.
+  static Future<String?> equipBack(String asset) async {
+    final r = await Account.act('back', {'asset': asset});
+    if (r['error'] != null) return r['error'].toString();
+    back = asset;
+    return null;
   }
-  static Future<int> games() async => (await SharedPreferences.getInstance()).getInt('games') ?? 0;
-  static Future<void> addGame() async {
-    final sp = await SharedPreferences.getInstance();
-    await sp.setInt('games', (sp.getInt('games') ?? 0) + 1);
-  }
-  static Future<int> wins() async => (await SharedPreferences.getInstance()).getInt('wins') ?? 0;
-  static Future<void> addWin() async {
-    final sp = await SharedPreferences.getInstance();
-    await sp.setInt('wins', (sp.getInt('wins') ?? 0) + 1);
-  }
+  static Future<int> games() async => Account.games;
+  static Future<int> wins() async => Account.wins;
 }
 
 class Backdrop extends StatelessWidget {

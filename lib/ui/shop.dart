@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'common.dart';
 import 'royal_shop.dart';
+import 'package:flutter/services.dart';
+import '../game/account.dart';
 
 class ShopScreen extends StatefulWidget {
   const ShopScreen({super.key});
@@ -31,7 +33,11 @@ class _ShopScreenState extends State<ShopScreen> {
     _load();
   }
 
+  String? recovery;
+
   Future<void> _load() async {
+    await Account.refresh();
+    recovery = await Account.savedRecovery();
     final c = await Store.cauris();
     final w = await Store.wins();
     final g = await Store.games();
@@ -64,25 +70,22 @@ class _ShopScreenState extends State<ShopScreen> {
       ),
     );
     if (r != null && r.isNotEmpty) {
-      await Store.setName(r);
+      final err = await Store.setName(r);
+      if (err != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err, style: inter(14))));
       _load();
     }
   }
 
   Future<void> _tapBack(_BackItem b) async {
-    if (owned.contains(b.asset)) {
-      await Store.setBack(b.asset);
-      _load();
-      return;
-    }
-    final ok = await Store.buy(b.asset, b.price);
+    final had = owned.contains(b.asset);
+    final err = await Store.equipBack(b.asset);
     if (!mounted) return;
-    if (ok) {
-      Sfx.play('win', volume: 0.6);
-      await Store.setBack(b.asset);
+    if (err == null) {
+      if (!had) Sfx.play('win', volume: 0.6);
       _load();
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Pas assez de cauris : gagne des manches pour en obtenir !', style: inter(14))));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(err == 'Pas assez de cauris' ? 'Pas assez de cauris : gagne des manches pour en obtenir !' : err, style: inter(14))));
     }
   }
 
@@ -191,6 +194,36 @@ class _ShopScreenState extends State<ShopScreen> {
                   const Icon(Icons.chevron_right, color: kCream),
                 ]),
               ),
+            ),
+            const SizedBox(height: 22),
+            GlassBox(
+              radius: 20,
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const Icon(Icons.shield_outlined, color: kGold),
+                  const SizedBox(width: 8),
+                  Text('Code de récupération', style: inter(15, bold: true)),
+                ]),
+                const SizedBox(height: 6),
+                Text('Note-le précieusement : il te permet de retrouver ton compte, tes cauris et tes achats sur un autre téléphone.',
+                    style: inter(12, color: kMuted)),
+                const SizedBox(height: 10),
+                if (recovery != null)
+                  GestureDetector(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: recovery!));
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Code copié', style: inter(14))));
+                    },
+                    child: Row(children: [
+                      Text(recovery!, style: cinzel(24, color: kGold, ls: 2)),
+                      const Spacer(),
+                      const Icon(Icons.copy, color: kCream, size: 18),
+                    ]),
+                  )
+                else
+                  Text('Compte ID : ${Account.id}', style: inter(13, color: kCream)),
+              ]),
             ),
             const SizedBox(height: 30),
           ]),

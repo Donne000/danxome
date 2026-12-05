@@ -1,6 +1,7 @@
 // Paiements Mobile Money via SasPay (https://docs.saspay.me) — sans base de données :
 // l'identifiant de commande contient le produit, et le montant est revérifié auprès de SasPay.
 const crypto = require('crypto');
+const accounts = require('./accounts');
 
 const PRODUCTS = {
   sac300:     { price: 300,  label: 'Petit sac de cauris' },
@@ -66,6 +67,8 @@ async function init(req, res) {
   try {
     if (!/^sk_(test|live)_/.test(key())) return send(res, 503, { error: 'Paiement bientôt disponible.' });
     if (limited('ip:' + ipOf(req), 15, 3600e3)) return send(res, 429, { error: 'Trop de tentatives. Réessaie dans une heure.' });
+    const acc = accounts.auth(req);
+    if (!acc) return send(res, 401, { error: 'Connecte-toi d\'abord (relance l\'appli).' });
     const b = await readBody(req);
     const p = PRODUCTS[b.product];
     if (!p) return send(res, 400, { error: 'Produit inconnu' });
@@ -77,9 +80,9 @@ async function init(req, res) {
     if (limited('tel:' + digits, 5, 3600e3)) return send(res, 429, { error: 'Trop de demandes pour ce numéro. Réessaie plus tard.' });
     const country = DIAL[dial];
     const op = String(b.operator || 'mtn').toLowerCase().replace(/[^a-z]/g, '');
-    const player = String(b.player || 'DX').replace(/[^A-Za-z0-9]/g, '').slice(0, 20) || 'DX';
+    const player = acc.id;
     const order = `${b.product}.${player}.${crypto.randomBytes(5).toString('hex')}`;
-    const name = String(b.name || 'Joueur').slice(0, 30);
+    const name = String(acc.name || 'Joueur').slice(0, 30);
     const d = await sas('POST', '/payments/softpay/', {
       amount: p.price.toFixed(2),
       currency: 'XOF',
@@ -101,7 +104,10 @@ async function check(req, res, url) {
     if (limited('chk:' + ipOf(req), 200, 3600e3)) return send(res, 429, { error: 'Trop de vérifications' });
     const ref = String(url.searchParams.get('ref') || '').replace(/[^A-Za-z0-9_\-]/g, '');
     const order = String(url.searchParams.get('order') || '');
-    const product = order.split('.')[0];
+    const acc = accounts.auth(req);
+    if (!acc) return send(res, 401, { error: 'Session expirée' });
+    const [product, owner] = order.split('.');
+    if (owner !== acc.id) return send(res, 403, { error: 'Commande d\'un autre joueur' });
     const p = PRODUCTS[product];
     if (!ref || !p) return send(res, 400, { error: 'Commande inconnue' });
     const d = await sas('GET', `/payments/${ref}/verify/`);
@@ -114,7 +120,9 @@ async function check(req, res, url) {
       if (Number.isFinite(amount) && amount > 0 && amount + 0.5 < p.price) st = 'FAILED';
       if (meta && meta.danxome_order && meta.danxome_order !== order) st = 'FAILED';
     }
-    send(res, 200, { status: st, product });
+    let delivered = false;
+    if (st === 'SUCCEEDED') delivered = accounts.grant(acc, order);
+    send(res, 200, { status: st, product, delivered, profile: accounts.pub(acc) });
   } catch (e) {
     send(res, 502, { error: e.message || 'Vérification impossible' });
   }

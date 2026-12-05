@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../game/model.dart';
 import '../game/online.dart';
 import '../game/levels.dart';
+import '../game/account.dart';
 import 'common.dart';
 import 'fx.dart';
 
@@ -59,6 +60,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   Timer? _turnTimer;
   int _timeLeft = 0;
   bool _levelDone = false, _levelWon = false, _firstWin = false;
+  int _reward = 0, _roundGain = 0;
   int _levelStars = 0;
 
   static const _names = ['Afi', 'Codjo', 'Sènami'];
@@ -201,9 +203,13 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
       _levelDone = true;
       _levelWon = true;
       _levelStars = 1 + (_myTurns <= 12 * lv.roundsToWin ? 1 : 0) + (_penalties == 0 ? 1 : 0);
-      Progress.saveStars(lv.n, _levelStars).then((first) async {
-        if (first) await Store.addCauris(lv.reward * (await Progress.passActive() ? 2 : 1));
-        if (mounted) setState(() => _firstWin = first);
+      Account.act('level', {'level': lv.n, 'stars': _levelStars}).then((r) {
+        if (mounted) {
+          setState(() {
+            _firstWin = r['first'] == true;
+            _reward = (r['reward'] as num?)?.toInt() ?? 0;
+          });
+        }
       });
     } else if (_oppWins >= lv.roundsToWin || game.gameOver) {
       _levelDone = true;
@@ -403,11 +409,11 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
 
   Future<void> _award() async {
     if (game.roundWinner == null) return;
-    await Store.addGame();
-    if (_lv != null) return;
-    if (game.players[game.roundWinner!].human) {
-      await Store.addCauris(max(10, game.lastRoundGain));
-      if (game.gameOver) await Store.addWin();
+    if (_lv == null && widget.online == null) {
+      _roundGain = -1;
+      final won = game.players[game.roundWinner!].human;
+      final r = await Account.act('round', {'won': won, 'gain': game.lastRoundGain, 'gameOver': game.gameOver});
+      if (mounted) setState(() => _roundGain = (r['gain'] as num?)?.toInt() ?? 0);
     }
     if (widget.tutorial) {
       final sp = await SharedPreferences.getInstance();
@@ -1070,7 +1076,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             Text('Tours joués : $_myTurns  ·  Pénalités : $_penalties', style: inter(13, color: kMuted)),
             if (_firstWin) ...[
               const SizedBox(height: 6),
-              Text('+${lv.reward} cauris', style: inter(16, color: kGold, bold: true)),
+              Text('+$_reward cauris', style: inter(16, color: kGold, bold: true)),
             ],
             if (lv.n < levels.length) ...[
               const SizedBox(height: 6),
@@ -1132,7 +1138,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
           Text(title, textAlign: TextAlign.center, style: playfair(22)),
           if (winner.human && !game.gameOver) ...[
             const SizedBox(height: 6),
-            Text('+${max(10, game.lastRoundGain)} cauris', style: inter(14, color: kGold, bold: true)),
+            Text(_roundGain > 0 ? '+$_roundGain cauris' : (_roundGain == 0 ? 'Limite de cauris du jour atteinte' : '…'), style: inter(14, color: kGold, bold: true)),
           ],
           const SizedBox(height: 16),
           for (final i in order)
