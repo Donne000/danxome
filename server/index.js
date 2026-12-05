@@ -269,4 +269,4 @@ setInterval(() => { // nettoyage des salons abandonnés
   for (const r of rooms.values()) if (!r.started && Date.now() - r.created > 3600e3) r.close();
 }, 600e3);
 
-server.listen(PORT, () => console.log('Danxomè serveur sur le port ' + PORT));
+server.listen(PORT, process.env.IP || undefined, () => console.log('Danxomè serveur sur le port ' + PORT));
