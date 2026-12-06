@@ -349,4 +349,16 @@ setInterval(() => { // nettoyage des salons abandonnés
   for (const r of rooms.values()) if (!r.started && Date.now() - r.created > 3600e3) r.close();
 }, 600e3);
 
+// Redémarrage automatique quand une nouvelle version du code est récupérée (git pull de la tâche planifiée).
+// L'hébergeur relance le serveur tout seul à la requête suivante.
+{
+  const fsx = require('fs');
+  const watched = ['index.js', 'pay.js', 'accounts.js'].map(f => require('path').join(__dirname, f));
+  const stamp = () => watched.map(f => { try { return fsx.statSync(f).mtimeMs; } catch (_) { return 0; } }).join(',');
+  const start = stamp();
+  setInterval(() => {
+    if (stamp() !== start) { console.log('Nouvelle version détectée : redémarrage'); process.kill(process.pid, 'SIGTERM'); }
+  }, 60000).unref();
+}
+
 server.listen(PORT, process.env.IP || undefined, () => console.log('Danxomè serveur sur le port ' + PORT));
