@@ -78,6 +78,8 @@ class OnlineGame extends Game {
   final int you;
   final String code;
   Set<int> playableIds = {};
+  bool spectator = false;
+  int spectators = 0;
   StreamSubscription? _sub;
   bool disconnected = false;
 
@@ -90,10 +92,18 @@ class OnlineGame extends Game {
     for (int i = 0; i < list.length; i++) {
       ps.add(Player(i == you ? 'Toi' : list[i]['name'] as String, human: i == you, color: _palette[i % _palette.length]));
     }
+    final spec = m['spectator'] == true || you < 0;
+    if (spec) ps.add(Player('Spectateur', human: true, color: const Color(0xFF444444))..out = true);
     final g = OnlineGame._(ps, net, you, (m['code'] ?? '') as String);
+    g.spectator = spec;
     g.apply(m);
     g._sub = net.stream.listen((msg) {
       if (msg['t'] == 'state') g.apply(msg);
+      if (msg['t'] == 'ended') {
+        g.disconnected = true;
+        g.message = (msg['msg'] ?? 'La partie est terminée.') as String;
+        g.notifyListeners();
+      }
       if (msg['t'] == 'closed') {
         g.disconnected = true;
         g.message = 'Connexion perdue avec le serveur.';
@@ -149,6 +159,7 @@ class OnlineGame extends Game {
     final rp = (m['roundPts'] ?? {}) as Map<String, dynamic>;
     rp.forEach((k, v) => lastRoundPoints[int.parse(k)] = v as int);
     playableIds = ((m['playable'] ?? []) as List).map((e) => e as int).toSet();
+    spectators = (m['spectators'] ?? 0) as int;
     notifyListeners();
   }
 
@@ -183,6 +194,7 @@ class OnlineGame extends Game {
   void aiMove() {}
 
   void leave() {
+    if (spectator) net.send({'t': 'unwatch'});
     _sub?.cancel();
     net.close();
   }

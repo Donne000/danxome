@@ -315,3 +315,226 @@ class _FriendsScreenState extends State<FriendsScreen> {
     );
   }
 }
+
+/// Liste des parties en ligne en cours, à regarder en direct.
+class LiveScreen extends StatefulWidget {
+  const LiveScreen({super.key});
+  @override
+  State<LiveScreen> createState() => _LiveScreenState();
+}
+
+class _LiveScreenState extends State<LiveScreen> {
+  final net = Net();
+  StreamSubscription? _sub;
+  Timer? _t;
+  List<Map<String, dynamic>> rooms = [];
+  bool loading = true, failed = false, leaving = false;
+  final _code = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _go();
+  }
+
+  Future<void> _go() async {
+    net.name = await Store.name();
+    final ok = await net.connect();
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        failed = true;
+        loading = false;
+      });
+      return;
+    }
+    _sub = net.stream.listen((m) {
+      if (!mounted) return;
+      if (m['t'] == 'live') {
+        setState(() {
+          loading = false;
+          rooms = (m['rooms'] as List).cast<Map<String, dynamic>>();
+        });
+      }
+    });
+    net.send({'t': 'live'});
+    _t = Timer.periodic(const Duration(seconds: 5), (_) => net.send({'t': 'live'}));
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    _sub?.cancel();
+    if (!leaving) net.close();
+    super.dispose();
+  }
+
+  void _watch(String code) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => WatchScreen(code: code)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Backdrop(
+        image: 'assets/img/tissu.jpg',
+        dark: 0.78,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_ios_new, color: kCream)),
+                Text('Parties en direct', style: playfair(22)),
+              ]),
+              const SizedBox(height: 10),
+              GlassBox(
+                radius: 18,
+                padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                child: Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _code,
+                      textCapitalization: TextCapitalization.characters,
+                      style: inter(16, bold: true),
+                      decoration: InputDecoration(border: InputBorder.none, hintText: 'Code d\'une partie (ex. DX4K2P)', hintStyle: inter(14, color: kMuted)),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      final c = _code.text.trim().toUpperCase();
+                      if (c.length >= 4) _watch(c);
+                    },
+                    child: Text('REGARDER', style: inter(13, bold: true, color: kGold)),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 16),
+              Text('EN COURS', style: inter(12, color: kGold, bold: true, ls: 3)),
+              const SizedBox(height: 8),
+              Expanded(
+                child: loading
+                    ? const Center(child: CircularProgressIndicator(color: kGold))
+                    : failed
+                        ? Center(child: Text('Impossible de joindre le serveur.', style: inter(14, color: kMuted)))
+                        : rooms.isEmpty
+                            ? Center(
+                                child: Text('Aucune partie publique en cours pour le moment.\nLance une partie en ligne et invite tes amis à regarder !',
+                                    textAlign: TextAlign.center, style: inter(14, color: kMuted)))
+                            : ListView(children: [
+                                for (final r in rooms)
+                                  GestureDetector(
+                                    onTap: () => _watch(r['code'] as String),
+                                    child: Container(
+                                      margin: const EdgeInsets.only(bottom: 10),
+                                      padding: const EdgeInsets.all(14),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black45,
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(color: Colors.white12),
+                                      ),
+                                      child: Row(children: [
+                                        Container(width: 10, height: 10, decoration: const BoxDecoration(color: kRed, shape: BoxShape.circle)),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                            Text((r['players'] as List).join(' · '), style: inter(15, bold: true), overflow: TextOverflow.ellipsis),
+                                            Text('Manche ${r['round']}  ·  ${r['spectators']} spectateur(s)', style: inter(12, color: kMuted)),
+                                          ]),
+                                        ),
+                                        const Icon(Icons.visibility, color: kGold),
+                                      ]),
+                                    ),
+                                  ),
+                              ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Se connecte en spectateur à une partie, puis ouvre la table en lecture seule.
+class WatchScreen extends StatefulWidget {
+  final String code;
+  const WatchScreen({super.key, required this.code});
+  @override
+  State<WatchScreen> createState() => _WatchScreenState();
+}
+
+class _WatchScreenState extends State<WatchScreen> {
+  final net = Net();
+  StreamSubscription? _sub;
+  String status = 'Connexion à la partie…';
+  bool started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _go();
+  }
+
+  Future<void> _go() async {
+    net.name = await Store.name();
+    final ok = await net.connect();
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => status = 'Impossible de joindre le serveur.');
+      return;
+    }
+    _sub = net.stream.listen((m) {
+      if (!mounted) return;
+      switch (m['t']) {
+        case 'watching':
+          setState(() => status = m['started'] == true ? 'Chargement de la partie (direct décalé de 3 s)…' : 'La partie n\'a pas encore commencé. En attente…');
+          break;
+        case 'state':
+          if (started) return;
+          started = true;
+          _sub?.cancel();
+          final g = OnlineGame.fromState(net, m);
+          Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => TableScreen(opponents: g.players.length - 1, level: 1, online: g)));
+          break;
+        case 'error':
+        case 'ended':
+          setState(() => status = (m['msg'] ?? 'Partie introuvable.') as String);
+          break;
+        case 'closed':
+          setState(() => status = 'Connexion perdue.');
+          break;
+      }
+    });
+    net.send({'t': 'watch', 'code': widget.code});
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    if (!started) net.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Backdrop(
+          image: 'assets/img/tissu.jpg',
+          dark: 0.78,
+          child: SafeArea(
+            child: Column(children: [
+              Row(children: [
+                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_ios_new, color: kCream)),
+                Text('Regarder ${widget.code}', style: playfair(22)),
+              ]),
+              const Spacer(),
+              const Icon(Icons.visibility, color: kGold, size: 64),
+              const SizedBox(height: 16),
+              Padding(padding: const EdgeInsets.all(24), child: Text(status, textAlign: TextAlign.center, style: inter(15))),
+              const CircularProgressIndicator(color: kGold),
+              const Spacer(),
+            ]),
+          ),
+        ),
+      );
+}

@@ -8,6 +8,8 @@ import '../game/levels.dart';
 import '../game/account.dart';
 import 'common.dart';
 import 'fx.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class TableScreen extends StatefulWidget {
   final int opponents;
@@ -569,9 +571,11 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
                   const SizedBox(height: 6),
                   _opponents(),
                   Expanded(child: _center(cardW)),
-                  _actions(),
-                  const SizedBox(height: 6),
-                  _hand(size.width, cardW),
+                  if (_spectator) _spectatorBar() else ...[
+                    _actions(),
+                    const SizedBox(height: 6),
+                    _hand(size.width, cardW),
+                  ],
                   const SizedBox(height: 10),
                 ]),
               ),
@@ -663,10 +667,14 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
                 child: Text(
                     widget.tutorial
                         ? 'Tutoriel'
-                        : (_lv != null ? 'Niveau ${_lv!.n} · ${_lv!.king}${_lv!.roundsToWin > 1 ? '  ($_roundsWon/${_lv!.roundsToWin})' : ''}' : 'Manche ${game.round}  ·  100 pts'),
+                        : _spectator
+                            ? '👁 En direct · ${game.round > 0 ? 'Manche ${game.round}' : ''}'
+                            : (_lv != null ? 'Niveau ${_lv!.n} · ${_lv!.king}${_lv!.roundsToWin > 1 ? '  ($_roundsWon/${_lv!.roundsToWin})' : ''}' : 'Manche ${game.round}  ·  100 pts'),
                     textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,
                     style: inter(14, bold: true))),
+            if (widget.online != null && !_spectator)
+              IconButton(onPressed: _inviteWatch, icon: const Icon(Icons.visibility_outlined, size: 22, color: kCream), tooltip: 'Inviter à regarder'),
             IconButton(onPressed: _showPowers, icon: const Icon(Icons.help_outline_rounded, size: 22, color: kCream)),
             IconButton(
               onPressed: () => setState(() => Sfx.on = !Sfx.on),
@@ -675,6 +683,47 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
           ]),
         ),
       );
+
+  bool get _spectator => widget.online?.spectator ?? false;
+
+  Future<void> _inviteWatch() async {
+    final g = widget.online!;
+    final text = 'Regarde ma partie de Danxomè en direct ! 👁🃏\n$kShareBase${g.code}?watch=1';
+    final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}');
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: text));
+    }
+  }
+
+  Widget _spectatorBar() {
+    final g = widget.online!;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+      child: GlassBox(
+        radius: 20,
+        border: kGold,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(children: [
+          AnimatedBuilder(
+            animation: _glow,
+            builder: (_, __) => Container(
+              width: 12,
+              height: 12,
+              decoration: BoxDecoration(color: Color.lerp(kRed, const Color(0xFFFF6B5A), _glow.value), shape: BoxShape.circle),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text('EN DIRECT', style: inter(13, bold: true, color: kRed, ls: 2)),
+          const Spacer(),
+          const Icon(Icons.visibility, color: kCream, size: 18),
+          const SizedBox(width: 6),
+          Text('${g.spectators} spectateur${g.spectators > 1 ? 's' : ''}', style: inter(13, bold: true)),
+        ]),
+      ),
+    );
+  }
 
   Widget _opponents() {
     final ops = [for (int i = 0; i < game.players.length; i++) if (!game.players[i].human) i];

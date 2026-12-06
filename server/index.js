@@ -32,6 +32,7 @@ class Room {
     this.started = false; this.hostId = null;
     this.created = Date.now();
     this.g = null; this.timers = [];
+    this.spectators = new Set(); // sockets des spectateurs
   }
   get active() { return this.players.map((p, i) => i).filter(i => !this.players[i].out); }
   add(p) { if (this.players.length >= 6 || this.started) return false; this.players.push(p); if (!this.hostId && !p.bot) this.hostId = p.id; return true; }
@@ -149,7 +150,19 @@ class Room {
         hand: me.hand, top: this.top(), under: g.pile.length > 1 ? g.pile[g.pile.length - 2] : null, drawN: g.draw.length,
         cur: g.cur, dir: g.dir, forced: g.forced, free: g.free, pending: g.pending, replay: g.replay, hasDrawn: g.hasDrawn,
         over: g.over, gameOver: g.gameOver, winner: g.winner, msg: g.msg, ev: g.ev, tick: g.tick, gain: g.gain, roundPts: g.roundPts,
+        spectators: this.spectators.size,
         playable: me.hand.filter(c => g.cur === i && this.canPlay(c)).map(c => c.id) });
+    }
+    if (this.spectators.size) {
+      // état public (aucune main visible), envoyé avec 3 s de décalage contre la triche
+      const pub = JSON.stringify({ t: 'state', you: -1, spectator: true, round: this.round, code: this.code,
+        players: this.players.map(p => ({ name: p.name, n: p.hand.length, score: p.score, out: p.out, called: p.called, bot: !!p.bot })),
+        hand: [], top: this.top(), under: g.pile.length > 1 ? g.pile[g.pile.length - 2] : null, drawN: g.draw.length,
+        cur: g.cur, dir: g.dir, forced: g.forced, free: g.free, pending: g.pending, replay: g.replay, hasDrawn: g.hasDrawn,
+        over: g.over, gameOver: g.gameOver, winner: g.winner, msg: g.msg, ev: g.ev, tick: g.tick, gain: g.gain, roundPts: g.roundPts,
+        spectators: this.spectators.size, playable: [] });
+      const t = setTimeout(() => { for (const w of this.spectators) { try { if (w.readyState === 1) w.send(pub); } catch (_) {} } }, 3000);
+      this.timers.push(t);
     }
     const cp = this.players[g.cur];
     if (!g.over && cp && cp.bot && !this.botTimer) { this.botTimer = setTimeout(() => { this.botTimer = null; this.botTurn(); }, (+process.env.BOT_DELAY || 900) + Math.random() * 700); this.timers.push(this.botTimer); }
@@ -166,7 +179,10 @@ class Room {
     if (!this.players.some(q => !q.bot)) return this.close();
     this.sync();
   }
-  close() { this.timers.forEach(clearTimeout); rooms.delete(this.code); if (quickRoom === this) quickRoom = null; }
+  close() {
+    for (const w of this.spectators) { try { w.send(JSON.stringify({ t: 'ended', msg: 'La partie est terminée.' })); } catch (_) {} }
+    this.spectators.clear();
+    this.timers.forEach(clearTimeout); rooms.delete(this.code); if (quickRoom === this) quickRoom = null; }
 }
 
 let nextId = 1;
@@ -216,7 +232,8 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.url.startsWith('/j/')) {
-    const code = req.url.slice(3).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+    const watch = req.url.includes('watch');
+    const code = req.url.slice(3).split('?')[0].toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(`<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Danxomè · Salon ${code}</title>
 <style>body{margin:0;background:radial-gradient(circle at 50% 0,#3A140C,#120C08 70%);color:#F4EAD6;font-family:system-ui,sans-serif;text-align:center;padding:48px 22px;min-height:100vh;box-sizing:border-box}
@@ -224,8 +241,8 @@ h1{color:#E2B04A;letter-spacing:8px;font-family:Georgia,serif;margin:0 0 6px}.su
 .code{font-size:44px;letter-spacing:8px;font-weight:800;margin:26px 0 8px;color:#fff}.btn{display:block;max-width:340px;margin:14px auto;padding:17px;border-radius:40px;text-decoration:none;font-weight:800;font-size:17px}
 .gold{background:linear-gradient(#F2C863,#B8862F);color:#2A1606;box-shadow:0 8px 30px #E2B04A55}.ghost{border:1.5px solid #E2B04A88;color:#F4EAD6}p{color:#cdbfa6;line-height:1.5}</style>
 <body><h1>DANXOMÈ</h1><div class=sub>LE JEU DE CARTES DU BÉNIN</div>
-<p style="margin-top:34px">Tu es invité à jouer dans le salon</p><div class=code>${code}</div>
-<a class="btn gold" href="danxome://j/${code}">▶ Rejoindre la partie</a>
+<p style="margin-top:34px">${watch ? 'Tu es invité à regarder en direct la partie' : 'Tu es invité à jouer dans le salon'}</p><div class=code>${code}</div>
+<a class="btn gold" href="danxome://${watch ? 'w' : 'j'}/${code}">${watch ? '👁 Regarder la partie' : '▶ Rejoindre la partie'}</a>
 <p>Tu n'as pas encore le jeu ?</p>
 <a class="btn ghost" href="/telecharger">⬇ Télécharger Danxomè</a>
 <p style="font-size:13px">Après l'installation, reviens sur ce lien et touche « Rejoindre la partie »,<br>ou ouvre l'app → <b>Amis</b> → <b>Rejoindre</b> → code <b>${code}</b>.</p></body></html>`);
@@ -244,7 +261,7 @@ wss.on('connection', (ws, req) => {
   const nConn = (ipConns.get(ip) || 0) + 1;
   if (nConn > MAX_CONN_PER_IP) { ws.close(1008, 'trop de connexions'); return; }
   ipConns.set(ip, nConn);
-  let tokens = 40, last = Date.now(), badJoins = 0, joinBlockUntil = 0, lastCreate = 0;
+  let tokens = 40, last = Date.now(), badJoins = 0, joinBlockUntil = 0, lastCreate = 0, watching = null;
   const me = { id: nextId++, name: 'Joueur', ws, bot: false, hand: [], score: 0, out: false, called: false };
   let room = null;
   const idx = () => (room ? room.players.indexOf(me) : -1);
@@ -303,9 +320,26 @@ wss.on('connection', (ws, req) => {
       case 'chat': if (room) for (const p of room.players) room.send(p, { t: 'chat', from: me.name, text: String(m.text || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 40) }); break;
       case 'leave': if (room) { room.leave(me); room = null; } break;
       case 'ping': ws.send('{"t":"pong"}'); break;
+      case 'live': {
+        const list = [...rooms.values()].filter(r => r.started && r.isPublic && r.g && !r.g.gameOver).slice(0, 20)
+          .map(r => ({ code: r.code, players: r.players.map(p => p.name), round: r.round || 1, spectators: r.spectators.size }));
+        ws.send(JSON.stringify({ t: 'live', rooms: list })); break;
+      }
+      case 'watch': {
+        const r = rooms.get(String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10));
+        if (!r) { if (++badJoins >= 8) { joinBlockUntil = now + 60000; badJoins = 0; } ws.send(JSON.stringify({ t: 'error', msg: 'Partie introuvable ou terminée.' })); break; }
+        if (r.spectators.size >= 30) { ws.send(JSON.stringify({ t: 'error', msg: 'Trop de spectateurs pour cette partie.' })); break; }
+        if (watching) watching.spectators.delete(ws);
+        watching = r; r.spectators.add(ws);
+        ws.send(JSON.stringify({ t: 'watching', code: r.code, started: !!r.g }));
+        if (r.g) r.sync();
+        break;
+      }
+      case 'unwatch': if (watching) { watching.spectators.delete(ws); watching = null; } break;
     }
   });
   ws.on('close', () => {
+    if (watching) watching.spectators.delete(ws);
     if (room) room.leave(me);
     const c = (ipConns.get(ip) || 1) - 1; if (c <= 0) ipConns.delete(ip); else ipConns.set(ip, c);
   });

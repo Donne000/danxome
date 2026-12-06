@@ -131,6 +131,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         Navigator.of(context).push(fadeRoute(const RoyalShopScreen())).then((_) => _load());
         return;
       }
+      final w = seg.indexOf('w');
+      if (w >= 0 && w + 1 < seg.length && mounted) {
+        Navigator.of(context).push(fadeRoute(WatchScreen(code: seg[w + 1].toUpperCase()))).then((_) => _load());
+        return;
+      }
       final i = seg.indexOf('j');
       if (i >= 0 && i + 1 < seg.length && mounted) {
         Navigator.of(context).push(fadeRoute(OnlineLobby(mode: 'join', code: seg[i + 1].toUpperCase()))).then((_) => _load());
@@ -264,6 +269,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                       .push(fadeRoute(const TableScreen(opponents: 1, level: 0, tutorial: true)))
                       .then((_) => _load())),
                 ),
+                const SizedBox(width: 10),
+                Expanded(child: _tile(Icons.live_tv_rounded, 'En direct', () => Navigator.of(context).push(fadeRoute(const LiveScreen())).then((_) => _load()))),
               ]),
               const SizedBox(height: 10),
               GestureDetector(
