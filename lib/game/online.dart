@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'model.dart';
 
 const kServer = 'wss://danxomejeu.alwaysdata.net';
@@ -30,6 +31,14 @@ class Net {
           if (m['t'] == 'seat') {
             seatCode = m['code'] as String?;
             seatRt = m['rt'] as String?;
+            _saveSeat();
+          }
+          if (m['t'] == 'state' && seatCode != null && (m['you'] ?? -1) as int >= 0) {
+            if (m['gameOver'] == true) {
+              clearSeat();
+            } else if (DateTime.now().difference(_savedAt).inSeconds > 10) {
+              _saveSeat();
+            }
           }
           _ctrl.add(m);
         } catch (_) {}
@@ -73,6 +82,32 @@ class Net {
     return true;
   }
 
+  DateTime _savedAt = DateTime(2000);
+  // La place est mémorisée sur le téléphone : si l'appli ou la page web est rechargée
+  // (retour de WhatsApp…), on reprend la partie automatiquement.
+  Future<void> _saveSeat() async {
+    _savedAt = DateTime.now();
+    final sp = await SharedPreferences.getInstance();
+    if (seatCode == null || seatRt == null) return;
+    await sp.setString('seat', '$seatCode|$seatRt|${DateTime.now().millisecondsSinceEpoch}');
+  }
+
+  static Future<void> clearSeat() async => (await SharedPreferences.getInstance()).remove('seat');
+
+  /// Place en cours (moins de 2 minutes), ou null.
+  static Future<List<String>?> pendingSeat() async {
+    final v = (await SharedPreferences.getInstance()).getString('seat');
+    if (v == null) return null;
+    final parts = v.split('|');
+    if (parts.length != 3) return null;
+    final at = int.tryParse(parts[2]) ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - at > 110000) {
+      await clearSeat();
+      return null;
+    }
+    return [parts[0], parts[1]];
+  }
+
   void send(Map<String, dynamic> m) {
     if (_ch == null) return;
     m['name'] = name;
@@ -83,6 +118,9 @@ class Net {
 
   void close() {
     _ping?.cancel();
+    clearSeat();
+    seatCode = null;
+    seatRt = null;
     try {
       send({'t': 'leave'});
       _ch?.sink.close();

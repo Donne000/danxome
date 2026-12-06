@@ -538,3 +538,85 @@ class _WatchScreenState extends State<WatchScreen> {
         ),
       );
 }
+
+
+/// Reprise automatique d'une partie en ligne (après WhatsApp, rechargement de la page…).
+class ResumeScreen extends StatefulWidget {
+  final String code, rt;
+  const ResumeScreen({super.key, required this.code, required this.rt});
+  @override
+  State<ResumeScreen> createState() => _ResumeScreenState();
+}
+
+class _ResumeScreenState extends State<ResumeScreen> {
+  final net = Net();
+  StreamSubscription? _sub;
+  String status = 'Retour dans ta partie…';
+  bool started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _go();
+  }
+
+  Future<void> _go() async {
+    net.name = await Store.name();
+    net.seatCode = widget.code;
+    net.seatRt = widget.rt;
+    final ok = await net.connect();
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => status = 'Impossible de joindre le serveur.');
+      return;
+    }
+    _sub = net.stream.listen((m) {
+      if (!mounted) return;
+      switch (m['t']) {
+        case 'state':
+          if (started) return;
+          started = true;
+          _sub?.cancel();
+          final g = OnlineGame.fromState(net, m);
+          Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => TableScreen(opponents: g.players.length - 1, level: 1, online: g)));
+          break;
+        case 'resume_failed':
+          Net.clearSeat();
+          setState(() => status = (m['msg'] ?? 'La partie est terminée.') as String);
+          break;
+        case 'closed':
+          setState(() => status = 'Connexion perdue.');
+          break;
+      }
+    });
+    net.send({'t': 'resume', 'code': widget.code, 'rt': widget.rt});
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    if (!started) net.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Backdrop(
+          image: 'assets/img/tissu.jpg',
+          dark: 0.78,
+          child: SafeArea(
+            child: Column(children: [
+              Row(children: [
+                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_ios_new, color: kCream)),
+                Text('Salon ${widget.code}', style: playfair(22)),
+              ]),
+              const Spacer(),
+              const Icon(Icons.sync_rounded, color: kGold, size: 64),
+              Padding(padding: const EdgeInsets.all(24), child: Text(status, textAlign: TextAlign.center, style: inter(15))),
+              const CircularProgressIndicator(color: kGold),
+              const Spacer(),
+            ]),
+          ),
+        ),
+      );
+}

@@ -5,6 +5,7 @@ import 'ui/common.dart';
 import 'ui/table.dart';
 import 'ui/kings.dart';
 import 'ui/online_ui.dart';
+import 'game/online.dart';
 import 'ui/shop.dart';
 import 'ui/rules.dart';
 import 'ui/signup.dart';
@@ -39,6 +40,9 @@ class DanxomeApp extends StatelessWidget {
           colorScheme: const ColorScheme.dark(primary: kGold, secondary: kGold2),
         ),
         home: const SplashScreen(),
+        builder: (context, child) => kIsWeb
+            ? Listener(onPointerDown: (_) => Sfx.unlock(), onPointerUp: (_) => Sfx.unlock(), child: child)
+            : child!,
       );
 }
 
@@ -58,6 +62,7 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen> {
   VideoPlayerController? _c;
   bool _done = false;
+  bool _entered = !kIsWeb; // web : un toucher est nécessaire pour avoir le son
 
   @override
   void initState() {
@@ -66,14 +71,30 @@ class _SplashScreenState extends State<SplashScreen> {
     _c!.initialize().then((_) {
       if (!mounted) return;
       setState(() {});
-      if (kIsWeb) _c!.setVolume(0); // iPhone : lecture auto seulement sans le son
-      _c!.play();
-    }).catchError((_) => _go());
+      if (_entered) _c!.play();
+    }).catchError((_) {
+      if (_entered) _go();
+    });
     _c!.addListener(() {
       final v = _c!.value;
       if (v.isInitialized && v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 150)) _go();
     });
-    Future.delayed(Duration(seconds: kIsWeb ? 8 : 12), _go);
+    if (_entered) Future.delayed(const Duration(seconds: 12), _go);
+  }
+
+  void _enter() {
+    if (_entered) return;
+    Sfx.unlock();
+    setState(() => _entered = true);
+    final c = _c;
+    if (c != null && c.value.isInitialized) {
+      c.setVolume(1);
+      c.play();
+    } else {
+      _go();
+      return;
+    }
+    Future.delayed(const Duration(seconds: 12), _go);
   }
 
   void _go() {
@@ -103,12 +124,39 @@ class _SplashScreenState extends State<SplashScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       body: GestureDetector(
-        onTap: _go,
-        child: SizedBox.expand(
-          child: c != null && c.value.isInitialized
-              ? FittedBox(fit: BoxFit.cover, child: SizedBox(width: c.value.size.width, height: c.value.size.height, child: VideoPlayer(c)))
-              : const SizedBox(),
-        ),
+        onTap: _entered ? _go : _enter,
+        child: Stack(fit: StackFit.expand, children: [
+          SizedBox.expand(
+            child: c != null && c.value.isInitialized
+                ? FittedBox(fit: BoxFit.cover, child: SizedBox(width: c.value.size.width, height: c.value.size.height, child: VideoPlayer(c)))
+                : const SizedBox(),
+          ),
+          if (!_entered)
+            Container(
+              decoration: const BoxDecoration(
+                gradient: RadialGradient(colors: [Color(0xFF3A140C), Color(0xFF120C08)], radius: 1.1),
+              ),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Image.asset('assets/img/logo256.png', width: 120),
+                const SizedBox(height: 24),
+                Text('DANXOMÈ', style: cinzel(40, color: kGold, ls: 8)),
+                const SizedBox(height: 6),
+                Text('LE JEU DE CARTES DES ROIS DU BÉNIN', style: inter(11, color: kCream, bold: true, ls: 2)),
+                const SizedBox(height: 50),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 16),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [Color(0xFFF2C863), Color(0xFFB8862F)]),
+                    borderRadius: BorderRadius.circular(40),
+                    boxShadow: [BoxShadow(color: kGold.withValues(alpha: 0.4), blurRadius: 26)],
+                  ),
+                  child: Text('ENTRER DANS LE ROYAUME', style: inter(15, bold: true, color: kDark, ls: 1)),
+                ),
+                const SizedBox(height: 16),
+                Text('🔊 Monte le son', style: inter(12, color: kMuted)),
+              ]),
+            ),
+        ]),
       ),
     );
   }
@@ -133,6 +181,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     super.initState();
     _load();
     _firstLaunch();
+    // partie en ligne interrompue (retour de WhatsApp, page rechargée…) : on y retourne
+    Net.pendingSeat().then((seat) {
+      if (seat == null || !mounted) return;
+      Navigator.of(context).push(fadeRoute(ResumeScreen(code: seat[0], rt: seat[1]))).then((_) => _load());
+    });
     if (kIsWeb) {
       // version web : /jouer/?j=CODE ou ?w=CODE ou ?boutique
       final q = Uri.base.queryParameters;

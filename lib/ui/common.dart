@@ -2,6 +2,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import '../game/account.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'sfx_stub.dart' if (dart.library.js_interop) 'sfx_web.dart';
 
 const kGold = Color(0xFFE2B04A);
 const kGold2 = Color(0xFFC8922F);
@@ -25,8 +26,11 @@ TextStyle inter(double size, {Color color = kCream, bool bold = false, double ls
 class Sfx {
   static final Map<String, AudioPlayer> _p = {};
   static bool on = true;
+  /// Version web : débloque le son (à appeler pendant un toucher).
+  static void unlock() => unlockWebAudio();
   static Future<void> play(String name, {double volume = 0.9}) async {
     if (!on) return;
+    if (playWeb(name, volume)) return; // version web
     try {
       final pl = _p.putIfAbsent(name, () => AudioPlayer()..setReleaseMode(ReleaseMode.stop));
       await pl.stop();
