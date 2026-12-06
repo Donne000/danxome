@@ -158,10 +158,10 @@ function send(res, code, obj) { res.writeHead(code, { 'Content-Type': 'applicati
 async function handle(req, res, url) {
   try {
     const ip = ipOf(req);
-    if (limited('api:' + ip, 600, 3600e3)) return send(res, 429, { error: 'Trop de requêtes' });
+    if (limited('api:' + ip, 3000, 3600e3)) return send(res, 429, { error: 'Trop de requêtes' });
     const route = url.pathname;
     if (route === '/api/register' && req.method === 'POST') {
-      if (limited('reg:' + ip, 6, 3600e3)) return send(res, 429, { error: 'Trop de comptes créés. Réessaie plus tard.' });
+      if (limited('reg:' + ip, 60, 3600e3)) return send(res, 429, { error: 'Trop de comptes créés. Réessaie plus tard.' });
       const b = await body(req);
       const name = String(b.name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);
       if (name.length < 2) return send(res, 400, { error: 'Pseudo trop court' });
@@ -172,7 +172,7 @@ async function handle(req, res, url) {
       return send(res, 200, { token, recovery: rc, profile: pub(p) });
     }
     if (route === '/api/recover' && req.method === 'POST') {
-      if (limited('rec:' + ip, 10, 3600e3)) return send(res, 429, { error: 'Trop d\'essais. Réessaie dans une heure.' });
+      if (limited('rec:' + ip, 40, 3600e3)) return send(res, 429, { error: 'Trop d\'essais. Réessaie dans une heure.' });
       const b = await body(req);
       const code = String(b.code || '').toUpperCase().replace(/[^0-9A-F]/g, '').match(/.{1,4}/g);
       const id = code && db.recovery[sha(code.join('-'))];
