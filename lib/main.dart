@@ -81,6 +81,12 @@ class _SplashScreenState extends State<SplashScreen> {
     _done = true;
     Store.registered().then((ok) {
       if (!mounted) return;
+      // version web : un spectateur peut regarder sans créer de compte
+      final w = kIsWeb ? Uri.base.queryParameters['w'] : null;
+      if (!ok && w != null) {
+        Navigator.of(context).pushReplacement(fadeRoute(WatchScreen(code: w.toUpperCase())));
+        return;
+      }
       Navigator.of(context).pushReplacement(fadeRoute(ok ? const HomeScreen() : const SignupScreen(next: HomeScreen())));
     });
   }

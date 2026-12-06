@@ -167,16 +167,35 @@ class Room {
     const cp = this.players[g.cur];
     if (!g.over && cp && cp.bot && !this.botTimer) { this.botTimer = setTimeout(() => { this.botTimer = null; this.botTurn(); }, (+process.env.BOT_DELAY || 900) + Math.random() * 700); this.timers.push(this.botTimer); }
   }
-  leave(p) {
+  leave(p, drop = false) {
     if (!this.started) {
       this.players = this.players.filter(q => q !== p);
       if (this.hostId === p.id) { const h = this.players.find(q => !q.bot); this.hostId = h ? h.id : null; }
       if (!this.players.some(q => !q.bot)) return this.close();
       return this.broadcastLobby();
     }
-    // en cours de partie : un bot remplace le joueur
-    p.bot = true; p.ws = null; p.name = p.name + ' (IA)';
-    if (!this.players.some(q => !q.bot)) return this.close();
+    if (drop) {
+      // connexion perdue (WhatsApp, appel, écran éteint…) : on garde sa place 2 minutes, une IA joue à sa place
+      p.bot = true; p.away = true; p.ws = null;
+      clearTimeout(p.awayTimer);
+      p.awayTimer = setTimeout(() => {
+        if (!p.away) return;
+        p.away = false; p.name = p.name + ' (IA)';
+        if (!this.players.some(q => !q.bot || q.away)) return this.close();
+        this.sync();
+      }, 120000);
+      this.timers.push(p.awayTimer);
+      this.sync();
+      return;
+    }
+    // départ volontaire : un bot remplace le joueur
+    p.bot = true; p.away = false; p.ws = null; p.name = p.name + ' (IA)';
+    if (!this.players.some(q => !q.bot || q.away)) return this.close();
+    this.sync();
+  }
+  resume(p, ws) {
+    clearTimeout(p.awayTimer);
+    p.away = false; p.bot = false; p.ws = ws;
     this.sync();
   }
   close() {
@@ -265,7 +284,8 @@ wss.on('connection', (ws, req) => {
   if (nConn > MAX_CONN_PER_IP) { ws.close(1008, 'trop de connexions'); return; }
   ipConns.set(ip, nConn);
   let tokens = 40, last = Date.now(), badJoins = 0, joinBlockUntil = 0, lastCreate = 0, watching = null;
-  const me = { id: nextId++, name: 'Joueur', ws, bot: false, hand: [], score: 0, out: false, called: false };
+  let me = { id: nextId++, name: 'Joueur', ws, bot: false, hand: [], score: 0, out: false, called: false, rt: require('crypto').randomBytes(12).toString('hex') };
+  const seat = () => { if (room) ws.send(JSON.stringify({ t: 'seat', code: room.code, rt: me.rt })); };
   let room = null;
   const idx = () => (room ? room.players.indexOf(me) : -1);
   ws.on('message', raw => {
@@ -280,7 +300,7 @@ wss.on('connection', (ws, req) => {
       case 'create': {
         if (now - lastCreate < 3000) break; lastCreate = now;
         if (room) room.leave(me);
-        room = new Room(makeCode(), false); rooms.set(room.code, room); room.add(me); room.broadcastLobby(); break;
+        room = new Room(makeCode(), false); rooms.set(room.code, room); room.add(me); seat(); room.broadcastLobby(); break;
       }
       case 'join': {
         if (now < joinBlockUntil) { ws.send(JSON.stringify({ t: 'error', msg: 'Trop d\'essais. Réessaie dans une minute.' })); break; }
@@ -290,7 +310,7 @@ wss.on('connection', (ws, req) => {
           ws.send(JSON.stringify({ t: 'error', msg: 'Salon introuvable, complet ou déjà commencé.' })); break;
         }
         if (room) room.leave(me);
-        room = r; r.add(me); r.broadcastLobby(); break;
+        room = r; r.add(me); seat(); r.broadcastLobby(); break;
       }
       case 'quick': {
         if (room) room.leave(me);
@@ -303,7 +323,7 @@ wss.on('connection', (ws, req) => {
             if (quickRoom === qr) quickRoom = null; qr.start();
           }, 15000);
         }
-        room = quickRoom; room.add(me); room.broadcastLobby();
+        room = quickRoom; room.add(me); seat(); room.broadcastLobby();
         if (room.players.length >= 4) { if (quickRoom === room) quickRoom = null; room.start(); }
         break;
       }
@@ -323,6 +343,15 @@ wss.on('connection', (ws, req) => {
       case 'chat': if (room) for (const p of room.players) room.send(p, { t: 'chat', from: me.name, text: String(m.text || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 40) }); break;
       case 'leave': if (room) { room.leave(me); room = null; } break;
       case 'ping': ws.send('{"t":"pong"}'); break;
+      case 'resume': {
+        const r = rooms.get(String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10));
+        const p = r && r.players.find(q => q.rt && q.rt === String(m.rt || '') && (q.away || !q.ws || q.ws.readyState !== 1));
+        if (!p) { ws.send(JSON.stringify({ t: 'resume_failed', msg: 'La partie est terminée ou ta place a été reprise.' })); break; }
+        if (room && room !== r) room.leave(me);
+        if (p.ws && p.ws !== ws) { try { p.ws.close(); } catch (_) {} }
+        me = p; room = r; seat(); r.resume(p, ws);
+        break;
+      }
       case 'live': {
         const list = [...rooms.values()].filter(r => r.started && r.isPublic && r.g && !r.g.gameOver).slice(0, 20)
           .map(r => ({ code: r.code, players: r.players.map(p => p.name), round: r.round || 1, spectators: r.spectators.size }));
@@ -343,7 +372,7 @@ wss.on('connection', (ws, req) => {
   });
   ws.on('close', () => {
     if (watching) watching.spectators.delete(ws);
-    if (room) room.leave(me);
+    if (room && me.ws === ws) room.leave(me, true);
     const c = (ipConns.get(ip) || 1) - 1; if (c <= 0) ipConns.delete(ip); else ipConns.set(ip, c);
   });
 });

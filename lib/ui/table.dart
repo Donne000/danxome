@@ -780,13 +780,46 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
 
   Future<void> _inviteWatch() async {
     final g = widget.online!;
-    final text = 'Regarde ma partie de Danxomè en direct ! 👁🃏\n$kShareBase${g.code}?watch=1';
-    final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}');
-    try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      await Clipboard.setData(ClipboardData(text: text));
-    }
+    final link = '$kShareBase${g.code}?watch=1';
+    final text = 'Regarde ma partie de Danxomè en direct ! 👁🃏\n$link';
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xF21E130C),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('INVITER À REGARDER', style: inter(12, color: kGold, bold: true, ls: 3)),
+            const SizedBox(height: 4),
+            Text('Ta place est gardée si tu quittes le jeu un instant.', style: inter(12, color: kMuted)),
+            ListTile(
+              leading: const Icon(Icons.copy_rounded, color: kGold),
+              title: Text('Copier le lien', style: inter(15, bold: true)),
+              subtitle: Text('Tu le colles où tu veux, sans quitter la partie', style: inter(12, color: kMuted)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await Clipboard.setData(ClipboardData(text: text));
+                _flash('LIEN COPIÉ', kGold);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.share_rounded, color: kGold),
+              title: Text('Envoyer sur WhatsApp', style: inter(15, bold: true)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}');
+                try {
+                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                } catch (_) {
+                  await Clipboard.setData(ClipboardData(text: text));
+                }
+              },
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   Widget _spectatorBar() {

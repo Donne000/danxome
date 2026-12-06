@@ -14,8 +14,11 @@ class Net {
   bool connected = false;
   String name = 'Joueur';
   Timer? _ping;
+  // place dans la partie, pour se reconnecter après une coupure (WhatsApp, appel…)
+  String? seatCode, seatRt;
 
   Future<bool> connect() async {
+    _ping?.cancel();
     try {
       final ch = WebSocketChannel.connect(Uri.parse(kServer));
       await ch.ready.timeout(const Duration(seconds: 70));
@@ -24,12 +27,18 @@ class Net {
       ch.stream.listen((raw) {
         try {
           final m = jsonDecode(raw as String) as Map<String, dynamic>;
+          if (m['t'] == 'seat') {
+            seatCode = m['code'] as String?;
+            seatRt = m['rt'] as String?;
+          }
           _ctrl.add(m);
         } catch (_) {}
       }, onDone: () {
+        if (_ch != ch) return;
         connected = false;
         _ctrl.add({'t': 'closed'});
       }, onError: (_) {
+        if (_ch != ch) return;
         connected = false;
         _ctrl.add({'t': 'closed'});
       });
@@ -39,6 +48,29 @@ class Net {
       connected = false;
       return false;
     }
+  }
+
+  /// Se reconnecte et reprend sa place dans la partie.
+  Future<bool> resume() async {
+    if (seatCode == null || seatRt == null) return false;
+    try {
+      _ch?.sink.close();
+    } catch (_) {}
+    _ch = null;
+    if (!await connect()) return false;
+    send({'t': 'resume', 'code': seatCode, 'rt': seatRt});
+    return true;
+  }
+
+  /// Spectateur : se reconnecte et recommence à regarder.
+  Future<bool> rewatch(String code) async {
+    try {
+      _ch?.sink.close();
+    } catch (_) {}
+    _ch = null;
+    if (!await connect()) return false;
+    send({'t': 'watch', 'code': code});
+    return true;
   }
 
   void send(Map<String, dynamic> m) {
@@ -73,7 +105,7 @@ PCard cardFrom(Map<String, dynamic> j) {
   return PCard(j['id'] as int, _suitFrom[j['s']] ?? Suit.none, v);
 }
 
-class OnlineGame extends Game {
+class OnlineGame extends Game with WidgetsBindingObserver {
   final Net net;
   final int you;
   final String code;
@@ -82,6 +114,8 @@ class OnlineGame extends Game {
   int spectators = 0;
   StreamSubscription? _sub;
   bool disconnected = false;
+  bool _reconnecting = false;
+  bool _left = false;
 
   OnlineGame._(List<Player> ps, this.net, this.you, this.code) : super(ps);
 
@@ -104,13 +138,49 @@ class OnlineGame extends Game {
         g.message = (msg['msg'] ?? 'La partie est terminée.') as String;
         g.notifyListeners();
       }
-      if (msg['t'] == 'closed') {
+      if (msg['t'] == 'closed') g._reconnect();
+      if (msg['t'] == 'resume_failed') {
         g.disconnected = true;
-        g.message = 'Connexion perdue avec le serveur.';
+        g.message = (msg['msg'] ?? 'Impossible de reprendre la partie.') as String;
         g.notifyListeners();
       }
     });
+    WidgetsBinding.instance.addObserver(g);
     return g;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // retour dans le jeu (après WhatsApp, un appel…) : on vérifie la connexion
+    if (state == AppLifecycleState.resumed && !_left && !gameOver) {
+      if (!net.connected) {
+        _reconnect();
+      } else {
+        net.send({'t': 'ping'});
+      }
+    }
+  }
+
+  Future<void> _reconnect() async {
+    if (_reconnecting || _left || gameOver) return;
+    _reconnecting = true;
+    message = 'Reconnexion…';
+    notifyListeners();
+    final end = DateTime.now().add(const Duration(seconds: 110));
+    while (!_left && DateTime.now().isBefore(end)) {
+      final ok = spectator ? await net.rewatch(code) : await net.resume();
+      if (ok) {
+        _reconnecting = false;
+        disconnected = false;
+        return;
+      }
+      await Future.delayed(const Duration(seconds: 3));
+    }
+    _reconnecting = false;
+    if (_left) return;
+    disconnected = true;
+    message = 'Connexion perdue avec le serveur.';
+    notifyListeners();
   }
 
   void apply(Map<String, dynamic> m) {
@@ -194,6 +264,8 @@ class OnlineGame extends Game {
   void aiMove() {}
 
   void leave() {
+    _left = true;
+    WidgetsBinding.instance.removeObserver(this);
     if (spectator) net.send({'t': 'unwatch'});
     _sub?.cancel();
     net.close();
