@@ -382,14 +382,17 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             break;
           case Ev.attack:
             Sfx.play('attack');
-            if (game.top.value == 11 && pending <= game.agojieDraw) {
+            if (_spectator) {
+              Voice.say(game.top.value == 11 ? 'agojie' : 'stack');
+            } else if (wasMe) {
+              Voice.react('strike');
+            } else if (game.cur.human) {
+              Voice.react(pending >= 3 ? 'hit_big' : 'hit_small');
+            } else if (game.top.value == 11 && pending <= game.agojieDraw) {
               Voice.say('agojie');
-            } else if (game.top.value == 1 && pending <= 2) {
-              Voice.say('one');
             } else {
-              Voice.say(wasMe ? 'counter' : 'stack');
+              Voice.say('stack', chance: 0.6);
             }
-            if (wasMe) Future.delayed(const Duration(milliseconds: 2700), () => Voice.say('good', chance: 0.3));
             _flash('+$pending', kRed);
             _burst(BurstKind.sparks, mc);
             _shake.forward(from: 0);
@@ -415,19 +418,27 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             break;
           case Ev.zangbeto:
             Sfx.play('attack', volume: 0.6);
-            Voice.say('zangbeto');
+            if (wasMe) {
+              Voice.react('strike');
+            } else {
+              Voice.say('zangbeto');
+            }
             _burst(BurstKind.smoke, mc);
             _flash('ZANGBÉTO', const Color(0xFF8A5A1C));
             break;
           case Ev.danxome:
             Sfx.play('danxome');
-            Voice.say('danxome');
+            Voice.react('danhomin');
             _burst(BurstKind.rays, _rectOf(_handKey)?.center ?? mc);
             _flash('DANXOMÈ !', kGold);
             break;
           case Ev.penalty:
             _penalties++;
-            Voice.say('penalty');
+            if (wasMe || game.players.any((p) => p.human && p == game.cur)) {
+              Voice.react('hit_small');
+            } else {
+              Voice.say('penalty');
+            }
             Sfx.play('attack', volume: 0.7);
             _shake.forward(from: 0);
             _flash('+2', kRed);

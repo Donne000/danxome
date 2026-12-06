@@ -35,6 +35,7 @@ flutter:
     - assets/video/
     - assets/sfx/
     - assets/voice/fr/
+    - assets/voice/rx/
     - assets/voice/fon/
   fonts:
     - family: Cinzel

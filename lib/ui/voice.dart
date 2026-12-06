@@ -27,6 +27,25 @@ class Voice {
     'queen': 2, 'reverse': 2, 'skip': 2, 'two': 2, 'comeback': 2, 'good': 1, 'draw': 1, 'turn': 0,
   };
 
+  static const Map<String, List<String>> _rx = {
+    'hit_big': ['r_hit_big', 'r_hit_big2'], 'strike': ['r_strike', 'r_strike2'],
+    'hit_small': ['r_hit_small'], 'danhomin': ['r_danhomin'],
+  };
+
+  /// Réaction sonore (vent + « Aïe ! », coup + « Yo ! », « Ékpinkpon ! », « Dan-hooo-min ! »).
+  static Future<void> react(String key) async {
+    if (!Sfx.on) return;
+    final list = _rx[key];
+    if (list == null) return;
+    _busyPrio = 4;
+    _busyUntil = DateTime.now().add(const Duration(milliseconds: 1800));
+    try {
+      await _player.stop();
+      await _player.setVolume(1.0);
+      await _player.play(AssetSource('voice/rx/${list[_rnd.nextInt(list.length)]}.mp3'));
+    } catch (_) {}
+  }
+
   static Future<void> load() async {
     final sp = await SharedPreferences.getInstance();
     lang = sp.getString('voice') ?? 'fr';
