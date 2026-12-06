@@ -9,6 +9,8 @@ import '../game/account.dart';
 import 'common.dart';
 import 'fx.dart';
 import 'ar.dart';
+import 'hologram.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -55,19 +57,63 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   double _dirTurns = 0;
 
   // mode caméra (réalité augmentée)
-  bool _ar = false;
+  // 0 = normal, 1 = caméra, 2 = projection sur la table (vidéoprojecteur)
+  int _view = 0;
+  bool get _ar => _view == 1;
+  bool get _proj => _view == 2;
+  int _projRot = 0;
+  bool _projFlip = false;
   final _tilt = ValueNotifier<double>(0.52);
   late final TiltTracker _tracker = TiltTracker((v) => _tilt.value = v);
 
-  void _toggleAr() {
-    setState(() => _ar = !_ar);
-    if (_ar) {
+  void _setView(int v) {
+    setState(() => _view = v);
+    if (v == 1) {
       _tracker.start();
     } else {
       _tracker.stop();
       _tracker.value = 0.52;
-      _tilt.value = 0.52;
+      _tilt.value = v == 2 ? 0 : 0.52;
     }
+    if (v == 2) {
+      WakelockPlus.enable();
+    } else {
+      WakelockPlus.disable();
+    }
+  }
+
+  void _chooseView() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xF21E130C),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) {
+        Widget opt(IconData ic, String t, String sub, VoidCallback f, bool on) => ListTile(
+              leading: Icon(ic, color: on ? kGold : kCream),
+              title: Text(t, style: inter(15, bold: true, color: on ? kGold : kCream)),
+              subtitle: Text(sub, style: inter(12, color: kMuted)),
+              onTap: () {
+                Navigator.pop(ctx);
+                f();
+              },
+            );
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('AFFICHAGE', style: inter(12, color: kGold, bold: true, ls: 3)),
+              const SizedBox(height: 6),
+              opt(Icons.table_restaurant_rounded, 'Normal', 'La table royale classique', () => _setView(0), _view == 0),
+              opt(Icons.view_in_ar_rounded, 'Caméra', 'Les cartes sur l\'image de la caméra', () => _setView(1), _view == 1),
+              opt(Icons.videocam_rounded, 'Projection sur la table',
+                  'Avec un mini vidéoprojecteur : fond noir, grandes cartes. Partage l\'écran vers le projecteur.', () => _setView(2), _view == 2),
+              opt(Icons.change_history_rounded, 'Hologramme', 'Pour une pyramide transparente posée sur l\'écran',
+                  () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => HologramScreen(game: game))), false),
+            ]),
+          ),
+        );
+      },
+    );
   }
 
   String? _coach;
@@ -240,6 +286,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   void dispose() {
     _tracker.stop();
     _tilt.dispose();
+    if (_proj) WakelockPlus.disable();
     _turnTimer?.cancel();
     _punish?.cancel();
     game.removeListener(_onGame);
@@ -576,9 +623,18 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             final dx = (t == 0 || t == 1) ? 0.0 : sin(t * 46) * 9 * (1 - t);
             return Transform.translate(offset: Offset(dx, 0), child: child);
           },
-          child: Stack(key: _rootKey, fit: StackFit.expand, children: [
-            if (_ar) const ArBackground() else Image.asset('assets/img/iroko.jpg', fit: BoxFit.cover),
-            if (!_ar) const DecoratedBox(
+          child: RotatedBox(
+            quarterTurns: _proj ? _projRot : 0,
+            child: Transform.flip(
+            flipX: _proj && _projFlip,
+            child: Stack(key: _rootKey, fit: StackFit.expand, children: [
+            if (_proj)
+              const ColoredBox(color: Colors.black)
+            else if (_ar)
+              const ArBackground()
+            else
+              Image.asset('assets/img/iroko.jpg', fit: BoxFit.cover),
+            if (_view == 0) const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: RadialGradient(center: Alignment(0, -0.1), radius: 1.05, colors: [Color(0x00000000), Color(0xD9000000)], stops: [0.25, 1]),
               ),
@@ -627,6 +683,8 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             if (_coach != null) _coachBubble(),
             if (game.roundOver && _flyers.isEmpty) _roundPanel(),
           ]),
+          ),
+          ),
         ),
       ),
     );
@@ -694,10 +752,20 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
                     style: inter(14, bold: true))),
             if (widget.online != null && !_spectator)
               IconButton(onPressed: _inviteWatch, icon: const Icon(Icons.visibility_outlined, size: 22, color: kCream), tooltip: 'Inviter à regarder'),
+            if (_proj) ...[
+              IconButton(
+                  onPressed: () => setState(() => _projRot = (_projRot + 1) % 4),
+                  tooltip: 'Tourner l\'image',
+                  icon: const Icon(Icons.screen_rotation_rounded, size: 22, color: kGold)),
+              IconButton(
+                  onPressed: () => setState(() => _projFlip = !_projFlip),
+                  tooltip: 'Miroir',
+                  icon: const Icon(Icons.flip_rounded, size: 22, color: kGold)),
+            ],
             IconButton(
-              onPressed: _toggleAr,
-              tooltip: 'Mode caméra',
-              icon: Icon(_ar ? Icons.videocam_off_rounded : Icons.view_in_ar_rounded, size: 22, color: _ar ? kGold : kCream),
+              onPressed: _chooseView,
+              tooltip: 'Affichage',
+              icon: Icon(_view == 0 ? Icons.view_in_ar_rounded : Icons.videocam_rounded, size: 22, color: _view == 0 ? kCream : kGold),
             ),
             IconButton(onPressed: _showPowers, icon: const Icon(Icons.help_outline_rounded, size: 22, color: kCream)),
             IconButton(
@@ -826,10 +894,10 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     final shownTop = _hideTop ? under : top;
     final myTurn = _myTurn;
     final mustDraw = myTurn && game.playable(game.human).isEmpty;
-    final w = cardW * 1.15;
+    final w = cardW * (_proj ? 1.6 : 1.15);
     final table = Container(
       padding: const EdgeInsets.fromLTRB(26, 22, 26, 22),
-      decoration: BoxDecoration(
+      decoration: _proj ? null : BoxDecoration(
         borderRadius: BorderRadius.circular(34),
         gradient: RadialGradient(
             colors: _ar ? [const Color(0x993B5A3A), const Color(0x661C2E1C)] : [const Color(0xFF3B5A3A), const Color(0xFF1C2E1C)], radius: 0.9),
@@ -837,7 +905,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
         boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 40, offset: Offset(0, 24))],
       ),
       child: Stack(clipBehavior: Clip.none, children: [
-        Positioned.fill(
+        if (!_proj) Positioned.fill(
           child: Opacity(opacity: 0.08, child: ClipRRect(borderRadius: BorderRadius.circular(22), child: Image.asset('assets/img/tissu.jpg', fit: BoxFit.cover))),
         ),
         Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [

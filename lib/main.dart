@@ -10,6 +10,7 @@ import 'ui/rules.dart';
 import 'ui/signup.dart';
 import 'ui/campaign.dart';
 import 'ui/royal_shop.dart';
+import 'ui/hologram.dart';
 import 'game/pay.dart';
 import 'game/account.dart';
 import 'dart:async';
@@ -271,6 +272,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 ),
                 const SizedBox(width: 10),
                 Expanded(child: _tile(Icons.live_tv_rounded, 'En direct', () => Navigator.of(context).push(fadeRoute(const LiveScreen())).then((_) => _load()))),
+                const SizedBox(width: 10),
+                Expanded(child: _tile(Icons.change_history_rounded, 'Hologramme', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HologramScreen())))),
               ]),
               const SizedBox(height: 10),
               GestureDetector(
