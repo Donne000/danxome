@@ -87,13 +87,21 @@ function serve(req, res) {
       }
     }
     const ext = path.extname(f).toLowerCase();
-    const isIndex = f.endsWith('index.html') || f.endsWith('flutter_service_worker.js') || f.endsWith('version.json') || f.endsWith('manifest.json');
-    res.writeHead(200, {
-      'Content-Type': TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': isIndex ? 'no-cache' : 'public, max-age=86400',
-      'X-Content-Type-Options': 'nosniff',
+    fs.stat(f, (e2, st2) => {
+      const lm = st2 ? st2.mtime.toUTCString() : new Date().toUTCString();
+      // toujours revérifier auprès du serveur : chaque mise à jour du jeu arrive tout de suite
+      if (st2 && req.headers['if-modified-since'] === lm) {
+        res.writeHead(304, { 'Cache-Control': 'no-cache', 'Last-Modified': lm });
+        return res.end();
+      }
+      res.writeHead(200, {
+        'Content-Type': TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+        'Last-Modified': lm,
+        'X-Content-Type-Options': 'nosniff',
+      });
+      fs.createReadStream(f).pipe(res);
     });
-    fs.createReadStream(f).pipe(res);
   });
 }
 

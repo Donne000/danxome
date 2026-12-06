@@ -52,6 +52,9 @@ jobs:
         run: |
           python3 tools/web.py
           flutter build web --release --base-href /jouer/
+          # force les navigateurs à charger la nouvelle version (pas l'ancienne en cache)
+          sed -i "s/main\.dart\.js/main.dart.js?v=${{ github.run_number }}/g" build/web/flutter_bootstrap.js || true
+          grep -o "main.dart.js?v=[0-9]*" build/web/flutter_bootstrap.js | head -2 || true
           tar czf out/danxome-web.tar.gz -C build/web .
           ls -la out
       - uses: actions/upload-artifact@v4
