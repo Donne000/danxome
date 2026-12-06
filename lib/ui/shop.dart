@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'common.dart';
 import 'royal_shop.dart';
+import 'voice.dart';
 import 'package:flutter/services.dart';
 import '../game/account.dart';
 import '../game/pay.dart' show kPlayStore;
@@ -224,6 +225,34 @@ class _ShopScreenState extends State<ShopScreen> {
                   )
                 else
                   Text('Compte ID : ${Account.id}', style: inter(13, color: kCream)),
+              ]),
+            ),
+            const SizedBox(height: 22),
+            GlassBox(
+              radius: 20,
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const Icon(Icons.record_voice_over_rounded, color: kGold),
+                  const SizedBox(width: 8),
+                  Text('Commentateur', style: inter(15, bold: true)),
+                ]),
+                const SizedBox(height: 6),
+                Text('La voix royale qui commente tes parties.', style: inter(12, color: kMuted)),
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, children: [
+                  for (final o in const [['fr', 'Français'], ['fon', 'Fon'], ['off', 'Sans voix']])
+                    ChoiceChip(
+                      label: Text(o[0] == 'fon' && !Voice.fonReady ? 'Fon (bientôt)' : o[1], style: inter(13, bold: true, color: Voice.lang == o[0] ? kDark : kCream)),
+                      selected: Voice.lang == o[0],
+                      selectedColor: kGold,
+                      backgroundColor: Colors.black26,
+                      onSelected: o[0] == 'fon' && !Voice.fonReady ? null : (_) async {
+                        await Voice.setLang(o[0]);
+                        setState(() {});
+                      },
+                    ),
+                ]),
               ]),
             ),
             const SizedBox(height: 30),

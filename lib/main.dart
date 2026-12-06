@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'ui/common.dart';
+import 'ui/voice.dart';
 import 'ui/table.dart';
 import 'ui/kings.dart';
 import 'ui/online_ui.dart';
@@ -170,6 +171,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       if (d.isNotEmpty && mounted) _load();
     });
     await Account.refresh();
+    await Voice.load();
     final c = await Store.cauris();
     final n = await Store.name();
     final a = await Store.avatarColor();

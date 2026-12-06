@@ -7,6 +7,7 @@ import '../game/online.dart';
 import '../game/levels.dart';
 import '../game/account.dart';
 import 'common.dart';
+import 'voice.dart';
 import 'fx.dart';
 import 'ar.dart';
 import 'package:flutter/services.dart';
@@ -43,6 +44,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   int _prevRound = -1;
   List<int> _prevCounts = [];
   int _prevCurrent = -1;
+  List<bool> _outPrev = [];
   bool _hideTop = false;
   bool _handHidden = false;
 
@@ -352,7 +354,20 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
     final pending = game.pendingDraw;
     final forced = game.forcedSuit;
     _lastTick = game.evTick;
+    final wasMe = _prevCurrent >= 0 && _prevCurrent < game.players.length && game.players[_prevCurrent].human;
+    final roundChanged = game.round != _prevRound;
+    final myBefore = [for (final p in game.players) if (p.human) p.hand.length];
+    final prevMine = () {
+      for (int i = 0; i < game.players.length && i < _prevCounts.length; i++) {
+        if (game.players[i].human) return _prevCounts[i];
+      }
+      return -1;
+    }();
+    final outBefore = _outPrev;
+    _outPrev = [for (final p in game.players) p.out];
     _animateDiff();
+    if (roundChanged && game.round <= 1) Voice.say('start');
+    if (!roundChanged && myBefore.isNotEmpty && myBefore.first == 2 && prevMine > 2 && !_spectator) Voice.say('two', chance: 0.7);
     if (newEvent && ev == Ev.win) _onRoundEnd();
     if (newEvent) {
       final mc = _marketCenter;
@@ -363,40 +378,56 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             break;
           case Ev.draw:
             Sfx.play('draw');
+            if (wasMe && pending == 0) Voice.say('draw', chance: 0.25);
             break;
           case Ev.attack:
             Sfx.play('attack');
+            if (game.top.value == 11 && pending <= game.agojieDraw) {
+              Voice.say('agojie');
+            } else if (game.top.value == 1 && pending <= 2) {
+              Voice.say('one');
+            } else {
+              Voice.say(wasMe ? 'counter' : 'stack');
+            }
+            if (wasMe) Future.delayed(const Duration(milliseconds: 2700), () => Voice.say('good', chance: 0.3));
             _flash('+$pending', kRed);
             _burst(BurstKind.sparks, mc);
             _shake.forward(from: 0);
             break;
           case Ev.reverse:
             _dirTurns += 0.5;
+            Voice.say('reverse', chance: 0.8);
             _flash('⟲', kGold);
             break;
           case Ev.skip:
+            Voice.say('skip', chance: 0.8);
             _flash('PIROGUE', kGold);
             break;
           case Ev.replay:
             _burst(BurstKind.gold, mc);
+            Voice.say('king', chance: 0.8);
             _flash('REJOUE', kGold);
             break;
           case Ev.queen:
             _burst(BurstKind.rays, mc);
+            Voice.say('queen', chance: 0.8);
             if (forced != null) _flash(suitName[forced]!.toUpperCase(), suitColor[forced]!);
             break;
           case Ev.zangbeto:
             Sfx.play('attack', volume: 0.6);
+            Voice.say('zangbeto');
             _burst(BurstKind.smoke, mc);
             _flash('ZANGBÉTO', const Color(0xFF8A5A1C));
             break;
           case Ev.danxome:
             Sfx.play('danxome');
+            Voice.say('danxome');
             _burst(BurstKind.rays, _rectOf(_handKey)?.center ?? mc);
             _flash('DANXOMÈ !', kGold);
             break;
           case Ev.penalty:
             _penalties++;
+            Voice.say('penalty');
             Sfx.play('attack', volume: 0.7);
             _shake.forward(from: 0);
             _flash('+2', kRed);
@@ -406,6 +437,19 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             _burst(BurstKind.confetti, Offset.zero);
             _burst(BurstKind.gold, mc);
             _award();
+            {
+            final w = game.roundWinner;
+            final iWon = w != null && w < game.players.length && game.players[w].human;
+            if (_spectator) {
+              Voice.say('roundwin');
+            } else if (game.gameOver) {
+              Voice.say(iWon ? 'champion' : 'lose');
+            } else {
+              Voice.say(iWon ? 'roundwin' : 'roundlose');
+              final newlyOut = [for (int i = 0; i < game.players.length && i < outBefore.length; i++) if (game.players[i].out && !outBefore[i]) i];
+              if (newlyOut.isNotEmpty) Future.delayed(const Duration(milliseconds: 2800), () => Voice.say('out'));
+            }
+            }
             break;
           case Ev.none:
             break;
@@ -418,6 +462,7 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
       if (game.cur.human) {
         _myTurns++;
         Sfx.play('turn', volume: 0.5);
+        Voice.say('turn', chance: 0.18);
       }
     }
     _tutorialHints();
