@@ -74,7 +74,7 @@ function serve(req, res) {
     let f = file;
     if (err || !st.isFile()) {
       // routes de l'appli → index.html
-      if (path.extname(rel)) {
+      if (path.extname(rel) && rel !== 'index.html') {
         res.writeHead(404);
         return res.end('Introuvable');
       }
