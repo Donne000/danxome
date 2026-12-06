@@ -8,6 +8,7 @@ import '../game/levels.dart';
 import '../game/account.dart';
 import 'common.dart';
 import 'fx.dart';
+import 'ar.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -52,6 +53,22 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
   late final AnimationController _sheen = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))..repeat();
   late final AnimationController _glow = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat(reverse: true);
   double _dirTurns = 0;
+
+  // mode caméra (réalité augmentée)
+  bool _ar = false;
+  final _tilt = ValueNotifier<double>(0.52);
+  late final TiltTracker _tracker = TiltTracker((v) => _tilt.value = v);
+
+  void _toggleAr() {
+    setState(() => _ar = !_ar);
+    if (_ar) {
+      _tracker.start();
+    } else {
+      _tracker.stop();
+      _tracker.value = 0.52;
+      _tilt.value = 0.52;
+    }
+  }
 
   String? _coach;
   final Set<String> _coachSeen = {};
@@ -221,6 +238,8 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
 
   @override
   void dispose() {
+    _tracker.stop();
+    _tilt.dispose();
     _turnTimer?.cancel();
     _punish?.cancel();
     game.removeListener(_onGame);
@@ -558,8 +577,8 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
             return Transform.translate(offset: Offset(dx, 0), child: child);
           },
           child: Stack(key: _rootKey, fit: StackFit.expand, children: [
-            Image.asset('assets/img/iroko.jpg', fit: BoxFit.cover),
-            const DecoratedBox(
+            if (_ar) const ArBackground() else Image.asset('assets/img/iroko.jpg', fit: BoxFit.cover),
+            if (!_ar) const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: RadialGradient(center: Alignment(0, -0.1), radius: 1.05, colors: [Color(0x00000000), Color(0xD9000000)], stops: [0.25, 1]),
               ),
@@ -675,6 +694,11 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
                     style: inter(14, bold: true))),
             if (widget.online != null && !_spectator)
               IconButton(onPressed: _inviteWatch, icon: const Icon(Icons.visibility_outlined, size: 22, color: kCream), tooltip: 'Inviter à regarder'),
+            IconButton(
+              onPressed: _toggleAr,
+              tooltip: 'Mode caméra',
+              icon: Icon(_ar ? Icons.videocam_off_rounded : Icons.view_in_ar_rounded, size: 22, color: _ar ? kGold : kCream),
+            ),
             IconButton(onPressed: _showPowers, icon: const Icon(Icons.help_outline_rounded, size: 22, color: kCream)),
             IconButton(
               onPressed: () => setState(() => Sfx.on = !Sfx.on),
@@ -807,7 +831,8 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
       padding: const EdgeInsets.fromLTRB(26, 22, 26, 22),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(34),
-        gradient: const RadialGradient(colors: [Color(0xFF3B5A3A), Color(0xFF1C2E1C)], radius: 0.9),
+        gradient: RadialGradient(
+            colors: _ar ? [const Color(0x993B5A3A), const Color(0x661C2E1C)] : [const Color(0xFF3B5A3A), const Color(0xFF1C2E1C)], radius: 0.9),
         border: Border.all(color: const Color(0xFF8A5A1C), width: 6),
         boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 40, offset: Offset(0, 24))],
       ),
@@ -858,11 +883,15 @@ class _TableScreenState extends State<TableScreen> with TickerProviderStateMixin
       ]),
     );
     return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-      Transform(
-        alignment: Alignment.center,
-        transform: Matrix4.identity()
-          ..setEntry(3, 2, 0.0012)
-          ..rotateX(0.52),
+      ValueListenableBuilder<double>(
+        valueListenable: _tilt,
+        builder: (_, tilt, child) => Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.0012)
+            ..rotateX(tilt),
+          child: child,
+        ),
         child: table,
       ),
       const SizedBox(height: 4),
