@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../game/levels.dart';
 import 'common.dart';
 import 'table.dart';
-import 'voice.dart';
 import 'royal_shop.dart';
 import '../game/account.dart';
 import '../game/pay.dart' show kPlayStore;
@@ -172,7 +171,6 @@ class _CampaignScreenState extends State<CampaignScreen> with SingleTickerProvid
                 final r = await Account.act('unlock', {'level': l.n});
                 if (r['error'] == null) {
                   Sfx.play('win');
-                  Voice.say('level', force: true);
                   if (ctx.mounted) Navigator.pop(ctx);
                   await _load();
                 } else {
