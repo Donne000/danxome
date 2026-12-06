@@ -51,7 +51,7 @@ jobs:
       - name: Build Web (iPhone / navigateur)
         run: |
           python3 tools/web.py
-          flutter build web --release --base-href /jouer/ --pwa-strategy offline-first
+          flutter build web --release --base-href /jouer/
           tar czf out/danxome-web.tar.gz -C build/web .
           ls -la out
       - uses: actions/upload-artifact@v4
