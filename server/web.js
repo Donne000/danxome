@@ -25,11 +25,14 @@ async function update() {
   busy = true;
   try {
     fs.mkdirSync(ROOT, { recursive: true });
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'danxome-server' } });
-    if (!r.ok) return;
-    const rel = await r.json();
-    const asset = (rel.assets || []).find(a => a.name === 'danxome-web.tar.gz');
-    if (!asset) return;
+    // pas d'API GitHub (limitée sur les IP partagées) : on lit la redirection du lien « latest »
+    const url = `https://github.com/${REPO}/releases/latest/download/danxome-web.tar.gz`;
+    const r = await fetch(url, { redirect: 'manual', headers: { 'User-Agent': 'danxome-server' } });
+    const loc = r.headers.get('location') || '';
+    const mt = loc.match(/\/download\/([^/]+)\//);
+    if (!mt) return;
+    const rel = { tag_name: mt[1] };
+    const asset = { browser_download_url: loc };
     let cur = '';
     try { cur = fs.readFileSync(TAG, 'utf8').trim(); } catch (_) {}
     if (cur === rel.tag_name && fs.existsSync(path.join(CUR, 'index.html'))) return;
@@ -106,6 +109,6 @@ function serve(req, res) {
 }
 
 update();
-setInterval(update, 10 * 60 * 1000);
+setInterval(update, 5 * 60 * 1000);
 
 module.exports = { serve, update };
