@@ -1,7 +1,7 @@
 name: danxome
 description: "Danxomè — le jeu de cartes du Bénin."
 publish_to: 'none'
-version: 1.9.0+13
+version: 1.10.0+14
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -18,6 +18,7 @@ dependencies:
   camera: ^0.11.0
   sensors_plus: ^6.1.0
   wakelock_plus: ^1.2.8
+  http: ^1.2.2
 
 dev_dependencies:
   flutter_launcher_icons: ^0.14.1
@@ -27,6 +28,10 @@ flutter_launcher_icons:
   ios: false
   image_path: "assets/icon/icon.png"
   min_sdk_android: 21
+  web:
+    generate: true
+    background_color: "#120C08"
+    theme_color: "#120C08"
 
 flutter:
   uses-material-design: true

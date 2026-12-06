@@ -187,7 +187,9 @@ class Room {
 
 let nextId = 1;
 const pay = require('./pay');
+const web = require('./web');
 const server = http.createServer((req, res) => {
+  if (req.url === '/jouer' || req.url.startsWith('/jouer/') || req.url.startsWith('/jouer?')) return web.serve(req, res);
   if (req.url.startsWith('/api/')) return require('./accounts').handle(req, res, new URL(req.url, 'http://x'));
   if (req.method === 'POST' && req.url.startsWith('/pay/init')) return pay.init(req, res);
   if (req.url.startsWith('/pay/check')) return pay.check(req, res, new URL(req.url, 'http://x'));
@@ -243,7 +245,8 @@ h1{color:#E2B04A;letter-spacing:8px;font-family:Georgia,serif;margin:0 0 6px}.su
 <body><h1>DANXOMÈ</h1><div class=sub>LE JEU DE CARTES DU BÉNIN</div>
 <p style="margin-top:34px">${watch ? 'Tu es invité à regarder en direct la partie' : 'Tu es invité à jouer dans le salon'}</p><div class=code>${code}</div>
 <a class="btn gold" href="danxome://${watch ? 'w' : 'j'}/${code}">${watch ? '👁 Regarder la partie' : '▶ Rejoindre la partie'}</a>
-<p>Tu n'as pas encore le jeu ?</p>
+<a class="btn ghost" href="/jouer/?${watch ? 'w' : 'j'}=${code}">🌐 ${watch ? 'Regarder' : 'Jouer'} dans le navigateur (iPhone)</a>
+<p>Tu n'as pas encore le jeu sur Android ?</p>
 <a class="btn ghost" href="/telecharger">⬇ Télécharger Danxomè</a>
 <p style="font-size:13px">Après l'installation, reviens sur ce lien et touche « Rejoindre la partie »,<br>ou ouvre l'app → <b>Amis</b> → <b>Rejoindre</b> → code <b>${code}</b>.</p></body></html>`);
   }
@@ -353,7 +356,7 @@ setInterval(() => { // nettoyage des salons abandonnés
 // L'hébergeur relance le serveur tout seul à la requête suivante.
 {
   const fsx = require('fs');
-  const watched = ['index.js', 'pay.js', 'accounts.js'].map(f => require('path').join(__dirname, f));
+  const watched = ['index.js', 'pay.js', 'accounts.js', 'web.js'].map(f => require('path').join(__dirname, f));
   const stamp = () => watched.map(f => { try { return fsx.statSync(f).mtimeMs; } catch (_) { return 0; } }).join(',');
   const start = stamp();
   setInterval(() => {

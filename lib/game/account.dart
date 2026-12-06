@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 const kApiBase = 'https://danxomejeu.alwaysdata.net';
@@ -51,22 +51,19 @@ class Account {
   static Future<String?> savedRecovery() async => _recovery ??= (await _sp).getString('acc_recovery');
 
   static Future<Map<String, dynamic>> _req(String method, String path, [Map<String, dynamic>? body]) async {
-    final c = HttpClient()..connectionTimeout = const Duration(seconds: 40);
     try {
-      final r = await c.openUrl(method, Uri.parse('$kApiBase$path'));
-      r.headers.contentType = ContentType.json;
-      if (_token != null) r.headers.set('authorization', 'Bearer $_token');
-      if (body != null) r.write(jsonEncode(body));
-      final res = await r.close().timeout(const Duration(seconds: 45));
-      final txt = await res.transform(utf8.decoder).join();
+      final rq = http.Request(method, Uri.parse('$kApiBase$path'));
+      rq.headers['content-type'] = 'application/json';
+      if (_token != null) rq.headers['authorization'] = 'Bearer $_token';
+      if (body != null) rq.body = jsonEncode(body);
+      final res = await http.Response.fromStream(await rq.send().timeout(const Duration(seconds: 45)));
+      final txt = utf8.decode(res.bodyBytes);
       final j = (jsonDecode(txt.isEmpty ? '{}' : txt) as Map).cast<String, dynamic>();
       if (res.statusCode >= 400) j['error'] ??= 'Erreur ${res.statusCode}';
       j['_status'] = res.statusCode;
       return j;
     } catch (_) {
       return {'error': 'Pas de connexion internet. Réessaie.', '_status': 0};
-    } finally {
-      c.close();
     }
   }
 

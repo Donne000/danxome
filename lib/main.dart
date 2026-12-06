@@ -15,6 +15,7 @@ import 'game/pay.dart';
 import 'game/account.dart';
 import 'dart:async';
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -65,13 +66,14 @@ class _SplashScreenState extends State<SplashScreen> {
     _c!.initialize().then((_) {
       if (!mounted) return;
       setState(() {});
+      if (kIsWeb) _c!.setVolume(0); // iPhone : lecture auto seulement sans le son
       _c!.play();
     }).catchError((_) => _go());
     _c!.addListener(() {
       final v = _c!.value;
       if (v.isInitialized && v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 150)) _go();
     });
-    Future.delayed(const Duration(seconds: 12), _go);
+    Future.delayed(Duration(seconds: kIsWeb ? 8 : 12), _go);
   }
 
   void _go() {
@@ -125,6 +127,21 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     super.initState();
     _load();
     _firstLaunch();
+    if (kIsWeb) {
+      // version web : /jouer/?j=CODE ou ?w=CODE ou ?boutique
+      final q = Uri.base.queryParameters;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (q['w'] != null) {
+          Navigator.of(context).push(fadeRoute(WatchScreen(code: q['w']!.toUpperCase()))).then((_) => _load());
+        } else if (q['j'] != null) {
+          Navigator.of(context).push(fadeRoute(OnlineLobby(mode: 'join', code: q['j']!.toUpperCase()))).then((_) => _load());
+        } else if (q.containsKey('boutique')) {
+          Navigator.of(context).push(fadeRoute(const RoyalShopScreen())).then((_) => _load());
+        }
+      });
+      return;
+    }
     _links = AppLinks().uriLinkStream.listen((uri) {
       // danxome://j/CODE  → rejoindre le salon
       final seg = [uri.host, ...uri.pathSegments].where((e) => e.isNotEmpty).toList();

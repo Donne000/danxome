@@ -22,7 +22,7 @@ jobs:
       - name: Create Android project
         run: |
           mv lib lib_keep && cp pubspec.yaml pubspec_keep.yaml
-          flutter create --org com.ddstore --project-name danxome --platforms android .
+          flutter create --org com.ddstore --project-name danxome --platforms android,web .
           rm -rf lib && mv lib_keep lib && mv pubspec_keep.yaml pubspec.yaml
           rm -rf test
           sed -i 's/android:label="danxome"/android:label="Danxomè"/' android/app/src/main/AndroidManifest.xml
@@ -47,6 +47,12 @@ jobs:
           flutter build appbundle --release --dart-define=PLAY=true --obfuscate --split-debug-info=build/symbols-play
           cp build/app/outputs/bundle/release/app-release.aab out/Danxome-PlayStore.aab
           keytool -printcert -jarfile out/Danxome.apk | grep -i "SHA256" || true
+          ls -la out
+      - name: Build Web (iPhone / navigateur)
+        run: |
+          python3 tools/web.py
+          flutter build web --release --base-href /jouer/ --pwa-strategy offline-first
+          tar czf out/danxome-web.tar.gz -C build/web .
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
